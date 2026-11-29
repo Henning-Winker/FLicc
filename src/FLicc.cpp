@@ -488,6 +488,9 @@ Type objective_function<Type>::operator() ()
   PARAMETER(t0g);          // von Bertalanffy t0 (estimated with an ALK unless fixed; enters the ALK only)
 
   Type nll = 0.0;
+  // likelihood components (reported; they sum to nll with the remaining penalties)
+  Type nll_catchshare = 0, nll_lfd = 0, nll_Fwalk = 0, nll_lhprior = 0;
+  Type nll_spm_prior = 0, nll_spm_catch = 0, nll_spm_proc = 0, nll_spm_index = 0, nll_spm_link = 0;
 
   Type Linf   = exp(log_Linf);
   Type Galpha = exp(log_Galpha);
@@ -864,6 +867,7 @@ Type objective_function<Type>::operator() ()
 
 
 
+    Type nll_m0 = nll;
     // soft constraint on predicted gear shares using relative catch
     // (reference: the last fishery gear; surveys have no catch and are skipped)
     int gref = ngear - 1;
@@ -882,6 +886,8 @@ Type objective_function<Type>::operator() ()
       }
     }
 
+    nll_catchshare += nll - nll_m0;
+    Type nll_m1 = nll;
 
 
     // Likelihood function
@@ -1041,6 +1047,7 @@ Type objective_function<Type>::operator() ()
       }
     }
 
+    nll_lfd += nll - nll_m1;
   }
 
 
@@ -1268,6 +1275,7 @@ Type objective_function<Type>::operator() ()
     // ---- state-space surplus production model (JABBA3 Selex, SB state) ----
     Type K = exp(spm_logK);
     Type r, m;
+    Type nll_s0 = nll;
     if(spm_r_sd > Type(0)) { r = exp(spm_logr); nll -= dnorm(spm_logr, log(r_pr), spm_r_sd, true); } else r = r_pr;
     if(spm_m_sd > Type(0)) { m = exp(spm_logm); nll -= dnorm(spm_logm, log(m_pr), spm_m_sd, true); } else m = m_pr;
     // K prior: on = 1 lognormal; on = 2 one-sided (JABBA3 "half8": flat below the
@@ -1292,6 +1300,8 @@ Type objective_function<Type>::operator() ()
     }
     Type BmsyK_spm = pow(m, Type(-1) / (m - Type(1)));
     Type Hmsy_spm = r / (m - Type(1)) * (Type(1) - Type(1) / m);
+    nll_spm_prior += nll - nll_s0;
+    Type nll_s1 = nll;
 
     int NT = spm_nyear;
     vector<Type> P = exp(spm_logP);
@@ -1300,6 +1310,8 @@ Type objective_function<Type>::operator() ()
     // catch: observed, or estimated with error (log C_t = log C_obs - cdev_t, cdev ~ N(0, sdc))
     for(int t = 0; t < NT; t++) estC(t) = spm_catch(t) * ((spm_catch_err == 1) ? exp(spm_cdev(t)) : Type(1));
     if(spm_catch_err == 1) nll -= dnorm(spm_cdev, Type(0), spm_sdc, true).sum();
+    nll_spm_catch += nll - nll_s1;
+    Type nll_s2 = nll;
     Pmean(0) = spm_lbk;
     for(int t = 1; t < NT; t++) {
       Type Pl = P(spm_lagidx(t - 1));
@@ -1324,6 +1336,8 @@ Type objective_function<Type>::operator() ()
     }
     vector<Type> procdev = spm_logP - Pmean;
 
+    nll_spm_proc += nll - nll_s2;     // process deviations (+ F random walk and its SD prior)
+    Type nll_s3 = nll;
     // indices: log I ~ N(log q + log K + log P + log rho_i(P), sqrt(se^2 + sdi^2))
     int nobs = spm_logI.size();
     vector<Type> spm_Imean(nobs);
@@ -1333,6 +1347,8 @@ Type objective_function<Type>::operator() ()
       spm_Imean(k) = spm_logq(i) + spm_logK + spm_logP(t) + log(rho_i);
       nll -= dnorm(spm_logI(k), spm_Imean(k), sqrt(spm_se2(k) + sdi(i) * sdi(i)), true);
     }
+    nll_spm_index += nll - nll_s3;
+    Type nll_s4 = nll;
 
     // links between the length model and the SPM. The equilibrium lag of the
     // length model gives persistent link errors, so they are AR1 over the
@@ -1357,6 +1373,7 @@ Type objective_function<Type>::operator() ()
       e_spr(y) = log(D_spr(y)) - spm_logP(spm_lfd_t(y));
     }
     if(spm_link_spr == 1) nll += ar1_nll(e_spr, rho_link, spm_sigma_link);
+    nll_spm_link += nll - nll_s4;
 
     Type MSY_spm = BmsyK_spm * K * Hmsy_spm * rho_at(BmsyK_spm, 0);
     vector<Type> BBmsy = P / BmsyK_spm;
@@ -1564,6 +1581,7 @@ Type objective_function<Type>::operator() ()
 
   // Random walk on log F by gear: a penalty when log_Fk are fixed effects,
   // the random-effect density when settings$F_re = TRUE (Laplace)
+  Type nll_f0 = nll;
   if(prior_sigmaF_use == 1 && nyear > 1) {
     for(int g = 0; g < ngear; g++) {
       if(gear_type(g) == 1) continue;      // surveys: no F (fixed), no random walk
@@ -1581,6 +1599,7 @@ Type objective_function<Type>::operator() ()
       nll -= dnorm(log_sigmaF, prior_sigmaF_mean, prior_sigmaF_sd, true);
     }
   }
+  nll_Fwalk += nll - nll_f0;         // F random walk (+ Dirichlet-multinomial and sigmaF priors)
 
   // --- CONDITIONAL AGE AT LENGTH (ALK) ---
   // P(a | l) for a key of year y sampled at time tau: fish of age a are in length class l when their Linf lies in
@@ -1644,6 +1663,7 @@ Type objective_function<Type>::operator() ()
   REPORT(t0g);
 
   // --- NORMAL PRIOR PENALTIES ---
+  Type nll_p0 = nll;
   for(int i = 0; i < prior_mu.size(); i++) {
     Type x;
     int code = prior_code(i);
@@ -1676,6 +1696,7 @@ Type objective_function<Type>::operator() ()
 
     nll -= dnorm(x, prior_mu(i), prior_sd(i), true);
   }
+  nll_lhprior += nll - nll_p0;
 
   vector<Type> log_spr_y = log(spr_y);
   vector<Type> log_epr_y = log(epr_y + Type(1e-30));
@@ -1722,5 +1743,7 @@ Type objective_function<Type>::operator() ()
   ADREPORT(log_spr_y);
   ADREPORT(log_epr_y);
 
+  REPORT(nll_catchshare); REPORT(nll_lfd); REPORT(nll_Fwalk); REPORT(nll_lhprior);
+  REPORT(nll_spm_prior); REPORT(nll_spm_catch); REPORT(nll_spm_proc); REPORT(nll_spm_index); REPORT(nll_spm_link);
   return nll;
 }
