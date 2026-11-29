@@ -100,7 +100,7 @@ alk_list_flicc <- function(alk) {
 alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
   none <- list(alk_on = 0L, alk_mkk = 0L, alk_logM = 0, alk_t0 = 0, alk_maxsd = 3,
                alk_gl_x = 0, alk_gl_w = 2, alk_age = 0, alk_year = 0L, alk_tau = 0.5,
-               alk_obs = array(0, c(1, 1, 1)))
+               alk_obs = array(0, c(1, 1, 1)), alk_param = 0L, alk_aref = c(0, 1))
   if (is.null(alk)) return(none)
   alk <- alk_list_flicc(alk)
   # one-sex ALK block: sexes are pooled (common growth); growth by sex is not yet available
@@ -128,10 +128,26 @@ alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
     0                                                    # start value when t0 is estimated
   }
   fixM <- if (is.null(settings$alk_fixM)) TRUE else isTRUE(settings$alk_fixM)   # default: M fixed
+  # growth parameters: "vb" (Linf, k, t0) or "lengths" (mean lengths at two reference ages and k, as SS3);
+  # reference ages by default the 10% and 90% quantiles of the age at capture of the aged fish
+  apar <- if (is.null(settings$alk_param)) "vb" else match.arg(settings$alk_param, c("vb", "lengths"))
+  aref <- if (!is.null(settings$alk_aref)) as.numeric(settings$alk_aref) else {
+    aa <- unlist(lapply(alk, function(k) rep(k$data$age + k$timing, k$data$n)))
+    as.numeric(stats::quantile(aa, c(0.1, 0.9), names = FALSE))
+  }
+  if (apar == "lengths") {
+    if (length(aref) != 2 || !(aref[2] > aref[1])) stop("settings$alk_aref must be two ages A1 < A2.")
+    if (!all(c("linf", "k", "t0") %in% ag)) stop("alk_param = \"lengths\" estimates all three growth parameters ",
+                                                  "(alk_growth = c(\"linf\", \"k\", \"t0\")).")
+  }
   list(alk_on = 1L, alk_mkk = as.integer(fixM), alk_logM = log(as.numeric(lhpar["M"])),
-       alk_t0 = as.numeric(t0), alk_maxsd = if (!is.null(settings$maxsd)) as.numeric(settings$maxsd) else 3,
+       # Linf range of the ALK integral: wider than the GTG range (maxsd), so that every aged fish stays possible
+       # under the normal tails; with the GTG range a fish just outside it for all ages gets P = 0 for every age
+       # and the likelihood jumps (a cliff the optimizer cannot cross)
+       alk_t0 = as.numeric(t0), alk_maxsd = if (!is.null(settings$alk_maxsd)) as.numeric(settings$alk_maxsd) else 6,
        alk_gl_x = as.numeric(gq$nodes), alk_gl_w = as.numeric(gq$weights), alk_age = as.numeric(ages),
-       alk_year = as.integer(yi), alk_tau = vapply(alk, function(k) k$timing, 0), alk_obs = obs)
+       alk_year = as.integer(yi), alk_tau = vapply(alk, function(k) k$timing, 0), alk_obs = obs,
+       alk_param = as.integer(apar == "lengths"), alk_aref = aref)
 }
 
 # defaults for fits made before the ALK option

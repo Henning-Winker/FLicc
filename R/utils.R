@@ -478,7 +478,7 @@ selpars_flicc <- function(fit) {
 
   parlist <- fit$obj$env$parList()
   Sm <- parlist$Sm
-  Linf <- exp(parlist$log_Linf)
+  Linf <- if (!is.null(fit$growth)) fit$growth[["linf"]] else exp(parlist$log_Linf)
 
   sel_type   <- fit$tmb_data$sel_type
   sm_start   <- fit$tmb_data$sm_start

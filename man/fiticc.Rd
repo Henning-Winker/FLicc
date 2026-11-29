@@ -227,7 +227,13 @@ estimated inside the model: Linf, k and t0 by default (\code{settings$alk_growth
 \code{c("linf", "k")} fixes t0 at \code{settings$alk_t0}). By default M is held at its
 input value and M/k = M / k follows the estimated k, so k is informed by both the ALK and the length
 compositions; with \code{settings$alk_fixM = FALSE}, M/k is held at its input value and M follows k. \code{settings$alk_t0} gives the start value of t0 (or its fixed value; default 0); \code{settings$alk_nq} the number of quadrature nodes. Recommended: start values from a
-naive VB fit to the ALK and vague priors \code{t0.prior = c(0, 1)}, \code{linf.prior = c(Lmax, 0.5)}.}
+naive VB fit to the ALK and vague priors \code{t0.prior = c(0, 1)}, \code{linf.prior = c(Lmax, 0.5)}.
+\code{settings$alk_param = "lengths"} estimates the mean lengths at two reference ages and k instead of Linf, k
+and t0 (Schnute 1981; as SS3 L_Amin, L_Amax); Linf and t0 are derived, so priors on Linf and t0 still apply,
+and \code{fit$growth} also gives L1, L2, A1, A2. Reference ages \code{settings$alk_aref} (default: 10\\% and
+90\\% quantiles of the age at capture). \code{settings$alk_maxsd} (default 6) sets the Linf range, in SD, of the
+ALK integral; it is wider than the growth-group range (\code{maxsd}) so that every aged fish keeps a positive
+probability (with the narrower range a small young fish could get P = 0 for all ages, a jump in the likelihood).}
 
 \item{sel_fixed}{Optional named list (by gear) of selectivity parameters
 fixed at given values on the length scale, with the names used by

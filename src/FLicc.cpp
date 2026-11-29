@@ -461,6 +461,9 @@ Type objective_function<Type>::operator() ()
   DATA_IVECTOR(alk_year);    // year index of each key (0-based)
   DATA_VECTOR(alk_tau);      // sampling time within the year of each key
   DATA_ARRAY(alk_obs);       // nage x nlen x nkey: aged fish by age and length class
+  DATA_INTEGER(alk_param);   // ALK growth parameters: 0 = Linf, k, t0; 1 = mean lengths at two reference ages
+                             // (Schnute 1981; SS3 L_Amin, L_Amax) and k: log L1, log (L2 - L1), log k
+  DATA_VECTOR(alk_aref);     // reference ages A1 < A2 (alk_param = 1)
 
   PARAMETER(log_Linf);
   PARAMETER(log_Galpha);
@@ -486,10 +489,26 @@ Type objective_function<Type>::operator() ()
   PARAMETER(spm_logsdf);       // log SD of the F random walk
   PARAMETER(log_k);        // von Bertalanffy k (estimated with an ALK; otherwise fixed)
   PARAMETER(t0g);          // von Bertalanffy t0 (estimated with an ALK unless fixed; enters the ALK only)
+  PARAMETER(log_L1);       // alk_param = 1: log mean length at A1
+  PARAMETER(log_dL);       // alk_param = 1: log (L2 - L1), L2 the mean length at A2
 
   Type nll = 0.0;
 
-  Type Linf   = exp(log_Linf);
+  // growth: Linf and t0 directly, or derived from the mean lengths at two reference ages (alk_param = 1):
+  // Linf = L1 + (L2 - L1) / (1 - exp(-k (A2 - A1))), t0 = A1 + log(1 - L1 / Linf) / k. L2 > L1 by construction,
+  // so Linf > L2 and t0 always exist. Everything downstream (GTG, survival, ALK, priors on Linf and t0) uses the
+  // derived values.
+  Type Linf = exp(log_Linf);
+  Type t0v  = t0g;
+  Type L1v  = Type(0), L2v = Type(0);
+  if(alk_param == 1) {
+    Type kk0 = exp(log_k);
+    L1v  = exp(log_L1);
+    L2v  = L1v + exp(log_dL);
+    Linf = L1v + exp(log_dL) / (Type(1) - exp(-kk0 * (alk_aref(1) - alk_aref(0))));
+    t0v  = alk_aref(0) + log(Type(1) - L1v / Linf) / kk0;
+  }
+  Type log_Linf_v = log(Linf);
   Type Galpha = exp(log_Galpha);
   Type Mk     = (alk_mkk == 1) ? Type(exp(alk_logM - log_k)) : Type(exp(log_Mk));
   Type phi    = exp(log_phi);
@@ -1599,6 +1618,7 @@ Type objective_function<Type>::operator() ()
     LB(nlen) = (nlen > 1) ? Type(LLB(nlen - 1) + (LLB(nlen - 1) - LLB(nlen - 2))) : Type(LLB(0) + Type(1));
     Type sdL = CVL * Linf;
     Type Llo = Linf * (Type(1) - alk_maxsd * CVL);
+    Llo = CppAD::CondExpGt(Llo, Type(0.05) * Linf, Llo, Type(0.05) * Linf);   // positive for large CVL x maxsd
     Type Lhi = Linf * (Type(1) + alk_maxsd * CVL);
     for(int kk = 0; kk < nkey; kk++) {
       int y = alk_year(kk);
@@ -1608,7 +1628,7 @@ Type objective_function<Type>::operator() ()
         if(nobs <= Type(0)) continue;
         vector<Type> C(na);
         for(int a = 0; a < na; a++) {
-          Type ga = Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0g));
+          Type ga = Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0v));
           ga = CppAD::CondExpGt(ga, Type(1e-4), ga, Type(1e-4));
           Type lo = LB(l) / ga, hi = LB(l + 1) / ga;
           lo = CppAD::CondExpGt(lo, Llo, lo, Llo);
@@ -1642,6 +1662,9 @@ Type objective_function<Type>::operator() ()
   REPORT(alk_pexp);
   REPORT(kgr);
   REPORT(t0g);
+  REPORT(t0v);
+  REPORT(L1v);
+  REPORT(L2v);
 
   // --- NORMAL PRIOR PENALTIES ---
   for(int i = 0; i < prior_mu.size(); i++) {
@@ -1649,7 +1672,7 @@ Type objective_function<Type>::operator() ()
     int code = prior_code(i);
 
     if(code == 1) {
-      x = log_Linf;
+      x = log_Linf_v;
     } else if(code == 2) {
       x = log_Galpha;
     } else if(code == 3) {
@@ -1663,7 +1686,7 @@ Type objective_function<Type>::operator() ()
     } else if(code == 7) {
       x = log_Galpha_m;
     } else if(code == 9) {
-      x = t0g;                                    // von Bertalanffy t0 (ALK growth): normal prior on the natural scale
+      x = t0v;                                    // von Bertalanffy t0 (ALK growth): normal prior on the natural scale
     } else if(code >= 100 && code < 200) {
       int g = code - 100;
       x = log_Fk(0, g);
@@ -1714,7 +1737,8 @@ Type objective_function<Type>::operator() ()
 
 
 
-  ADREPORT(log_Linf);
+  TMB_OBJECTIVE_PTR -> reportvector.push(log_Linf_v, "log_Linf");   // derived Linf under alk_param = 1; same name as before
+  if(alk_param == 1) { ADREPORT(t0v); ADREPORT(L1v); ADREPORT(L2v); }
   ADREPORT(log_Galpha);
   ADREPORT(log_Mk);
   ADREPORT(log_sigmaF);
