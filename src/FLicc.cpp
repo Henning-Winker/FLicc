@@ -463,7 +463,10 @@ Type objective_function<Type>::operator() ()
   DATA_ARRAY(alk_obs);       // nage x nlen x nkey: aged fish by age and length class
   DATA_INTEGER(alk_param);   // ALK growth parameters: 0 = Linf, k, t0; 1 = mean lengths at two reference ages
                              // (Schnute 1981; SS3 L_Amin, L_Amax) and k: log L1, log (L2 - L1), log k
-  DATA_VECTOR(alk_aref);     // reference ages A1 < A2 (alk_param = 1)
+  DATA_VECTOR(alk_aref);     // reference ages A1 < A2 (alk_param = 1; A1 also anchors CV1 for alk_spread = 2)
+  DATA_INTEGER(alk_spread);  // extra spread of length at age in the ALK only: 0 none; 1 additive SD (cm);
+                             // 2 SS3-type CV, linear in mean length from CV1 at L(A1) to CVL at Linf;
+                             // 3 constant total SD = CVL x Linf at every age (no parameter)
 
   PARAMETER(log_Linf);
   PARAMETER(log_Galpha);
@@ -491,6 +494,7 @@ Type objective_function<Type>::operator() ()
   PARAMETER(t0g);          // von Bertalanffy t0 (estimated with an ALK unless fixed; enters the ALK only)
   PARAMETER(log_L1);       // alk_param = 1: log mean length at A1
   PARAMETER(log_dL);       // alk_param = 1: log (L2 - L1), L2 the mean length at A2
+  PARAMETER(log_alk_s);    // alk_spread 1: log SD (cm); 2: log CV1
 
   Type nll = 0.0;
 
@@ -1620,31 +1624,73 @@ Type objective_function<Type>::operator() ()
     Type Llo = Linf * (Type(1) - alk_maxsd * CVL);
     Llo = CppAD::CondExpGt(Llo, Type(0.05) * Linf, Llo, Type(0.05) * Linf);   // positive for large CVL x maxsd
     Type Lhi = Linf * (Type(1) + alk_maxsd * CVL);
+    // joint density of age a and length class l from the growth groups (Linf integral with survival)
+    auto Cal = [&](int a, int l, int kk, int y) -> Type {
+      Type ga = Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0v));
+      ga = CppAD::CondExpGt(ga, Type(1e-4), ga, Type(1e-4));
+      Type lo = LB(l) / ga, hi = LB(l + 1) / ga;
+      lo = CppAD::CondExpGt(lo, Llo, lo, Llo);
+      hi = CppAD::CondExpLt(hi, Lhi, hi, Lhi);
+      Type w = hi - lo;
+      w = CppAD::CondExpGt(w, Type(0), w, Type(0));
+      Type acc = Type(0);
+      for(int q = 0; q < nq; q++) {
+        Type Li = lo + w * (alk_gl_x(q) + Type(1)) / Type(2);
+        Type L  = Li * ga;
+        Type ls = MKMat(0, 0) * Mscaler(0, y) * log((Li - LB(0)) / Li);
+        for(int i = 0; i < l; i++) ls += ZK_y(i, y) * log((Li - LB(i + 1)) / (Li - LB(i)));
+        ls += ZK_y(l, y) * log((Li - L) / (Li - LB(l)));
+        acc += alk_gl_w(q) * dnorm(Li, Linf, sdL, false) * exp(ls);
+      }
+      return acc * w / Type(2);
+    };
+    Type alk_s = exp(log_alk_s);
+    vector<Type> sx(na); sx.setZero();     // extra SD of length at age (alk_spread > 0), by key
     for(int kk = 0; kk < nkey; kk++) {
       int y = alk_year(kk);
+      matrix<Type> Cfull;                  // all length classes (alk_spread > 0)
+      if(alk_spread > 0) {
+        Cfull.resize(na, nlen);
+        for(int a = 0; a < na; a++) {
+          for(int l = 0; l < nlen; l++) Cfull(a, l) = Cal(a, l, kk, y);
+          Type La = Linf * (Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0v)));
+          La = CppAD::CondExpGt(La, Type(1e-3), La, Type(1e-3));
+          Type v;
+          if(alk_spread == 1) {
+            v = alk_s * alk_s;
+          } else if(alk_spread == 3) {
+            v = CVL * CVL * (Linf * Linf - La * La);
+            v = CppAD::CondExpGt(v, Type(0), v, Type(0));
+          } else {
+            Type L1r = Linf * (Type(1) - exp(-kgr * (alk_aref(0) - t0v)));
+            L1r = CppAD::CondExpGt(L1r, Type(1e-3), L1r, Type(1e-3));
+            Type fr = (La - L1r) / (Linf - L1r);
+            fr = CppAD::CondExpGt(fr, Type(0), fr, Type(0));
+            fr = CppAD::CondExpLt(fr, Type(1), fr, Type(1));
+            Type cv = alk_s + (CVL - alk_s) * fr;          // total CV at La
+            v = (cv * La) * (cv * La) - (CVL * La) * (CVL * La);
+            v = CppAD::CondExpGt(v, Type(0), v, Type(0));
+          }
+          sx(a) = sqrt(v + Type(1e-4));                     // small floor: smooth at zero extra spread
+        }
+      }
       for(int l = 0; l < nlen; l++) {
         Type nobs = Type(0);
         for(int a = 0; a < na; a++) nobs += alk_obs(a, l, kk);
         if(nobs <= Type(0)) continue;
         vector<Type> C(na);
         for(int a = 0; a < na; a++) {
-          Type ga = Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0v));
-          ga = CppAD::CondExpGt(ga, Type(1e-4), ga, Type(1e-4));
-          Type lo = LB(l) / ga, hi = LB(l + 1) / ga;
-          lo = CppAD::CondExpGt(lo, Llo, lo, Llo);
-          hi = CppAD::CondExpLt(hi, Lhi, hi, Lhi);
-          Type w = hi - lo;
-          w = CppAD::CondExpGt(w, Type(0), w, Type(0));
-          Type acc = Type(0);
-          for(int q = 0; q < nq; q++) {
-            Type Li = lo + w * (alk_gl_x(q) + Type(1)) / Type(2);
-            Type L  = Li * ga;
-            Type ls = MKMat(0, 0) * Mscaler(0, y) * log((Li - LB(0)) / Li);
-            for(int i = 0; i < l; i++) ls += ZK_y(i, y) * log((Li - LB(i + 1)) / (Li - LB(i)));
-            ls += ZK_y(l, y) * log((Li - L) / (Li - LB(l)));
-            acc += alk_gl_w(q) * dnorm(Li, Linf, sdL, false) * exp(ls);
+          if(alk_spread == 0) {
+            C(a) = Cal(a, l, kk, y);
+          } else {                         // convolve along length with N(0, sx(a))
+            Type acc = Type(0);
+            for(int m = 0; m < nlen; m++) {
+              Type mid = (LB(m) + LB(m + 1)) / Type(2);
+              Type pk = pnorm(LB(l + 1), mid, sx(a)) - pnorm(LB(l), mid, sx(a));
+              acc += Cfull(a, m) * pk;
+            }
+            C(a) = acc;
           }
-          C(a) = acc * w / Type(2);
         }
         // small floor on every age before normalising: finite gradients when a length class lies beyond the
         // Linf range (all C = 0), e.g. while Linf is low during the optimisation

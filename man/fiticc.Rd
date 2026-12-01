@@ -233,7 +233,11 @@ and t0 (Schnute 1981; as SS3 L_Amin, L_Amax); Linf and t0 are derived, so priors
 and \code{fit$growth} also gives L1, L2, A1, A2. Reference ages \code{settings$alk_aref} (default: 10\\% and
 90\\% quantiles of the age at capture). \code{settings$alk_maxsd} (default 6) sets the Linf range, in SD, of the
 ALK integral; it is wider than the growth-group range (\code{maxsd}) so that every aged fish keeps a positive
-probability (with the narrower range a small young fish could get P = 0 for all ages, a jump in the likelihood).}
+probability (with the narrower range a small young fish could get P = 0 for all ages, a jump in the likelihood).
+\code{settings$alk_spread} (experimental; ALK only, the growth groups are unchanged) adds spread of length at
+age: \code{"sd"} an estimated additive SD (cm), \code{"cv"} SS3-type CV1 at L(A1) linear in mean length to CVL
+at Linf (estimated CV1), \code{"const"} a total SD of CVL x Linf at every age; \code{"none"} (default).
+Start value \code{settings$alk_s}; \code{settings$alk_s_fix = TRUE} holds it fixed.}
 
 \item{sel_fixed}{Optional named list (by gear) of selectivity parameters
 fixed at given values on the length scale, with the names used by
