@@ -100,7 +100,7 @@ alk_list_flicc <- function(alk) {
 alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
   none <- list(alk_on = 0L, alk_mkk = 0L, alk_logM = 0, alk_t0 = 0, alk_maxsd = 3,
                alk_gl_x = 0, alk_gl_w = 2, alk_age = 0, alk_year = 0L, alk_tau = 0.5,
-               alk_obs = array(0, c(1, 1, 1)), alk_param = 0L, alk_aref = c(0, 1), alk_spread = 0L)
+               alk_obs = array(0, c(1, 1, 1)), alk_param = 0L, alk_aref = c(0, 1), alk_spread = 0L, alk_robust = 0)
   if (is.null(alk)) return(none)
   alk <- alk_list_flicc(alk)
   # one-sex ALK block: sexes are pooled (common growth); growth by sex is not yet available
@@ -148,10 +148,11 @@ alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
        # Linf range of the ALK integral: wider than the GTG range (maxsd), so that every aged fish stays possible
        # under the normal tails; with the GTG range a fish just outside it for all ages gets P = 0 for every age
        # and the likelihood jumps (a cliff the optimizer cannot cross)
-       alk_t0 = as.numeric(t0), alk_maxsd = if (!is.null(settings$alk_maxsd)) as.numeric(settings$alk_maxsd) else 6,
+       alk_t0 = as.numeric(t0), alk_maxsd = if (!is.null(settings$alk_maxsd)) as.numeric(settings$alk_maxsd) else 0,
        alk_gl_x = as.numeric(gq$nodes), alk_gl_w = as.numeric(gq$weights), alk_age = as.numeric(ages),
        alk_year = as.integer(yi), alk_tau = vapply(alk, function(k) k$timing, 0), alk_obs = obs,
        alk_param = as.integer(apar == "lengths"), alk_aref = aref,
+       alk_robust = if (is.null(settings[["alk_robust", exact = TRUE]])) 0 else as.numeric(settings[["alk_robust", exact = TRUE]]),
        alk_spread = match(spr, c("none", "sd", "cv", "const")) - 1L, alk_s_init = if (is.null(settings[["alk_s", exact = TRUE]])) NA_real_ else as.numeric(settings[["alk_s", exact = TRUE]]))
 }
 
