@@ -7,8 +7,11 @@
 lfd_long_to_wide(df)
 }
 \arguments{
-\item{df}{A \code{data.frame} in long format with columns
-\code{len}, \code{year}, \code{data}, and \code{qname}, and optionally
+\item{df}{A \code{data.frame} in long format. Tables from other tools are accepted: \code{len_mm} is
+converted to cm, \code{gear}, \code{fleet} or \code{source} name the gear, \code{n} or \code{count} the
+counts; rows with the same length, year and gear (e.g. one per season) are summed. For new code use
+\code{\link[=lfd_flicc]{lfd_flicc()}}, which also checks species, units and surveys.
+Standard columns: \code{len}, \code{year}, \code{data}, and \code{qname}, and optionally
 \code{sex} (F, M, U; female, male, unsexed; or SS3 codes 1, 2, 0) for
 sex-structured fits. With a sex column, \code{FLQuantLen()} returns one
 \code{FLQuant} per gear with sex in the unit dimension.}

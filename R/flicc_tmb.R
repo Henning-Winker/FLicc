@@ -594,8 +594,25 @@ init_tmb_flicc <- function(tmb_data) {
     log_Mk_m   = log(if (!is.null(tmb_data$Mk_m_init)) tmb_data$Mk_m_init else tmb_data$Mk_init),
     log_Galpha_m = -2 * log(if (!is.null(tmb_data$CVL_m_init)) tmb_data$CVL_m_init else tmb_data$CVL_init),
     log_k      = log(if (!is.null(tmb_data$k_init)) tmb_data$k_init else tmb_data$brp_k),
-    t0g        = if (!is.null(tmb_data$alk_t0)) tmb_data$alk_t0 else 0
+    t0g        = if (!is.null(tmb_data$alk_t0)) tmb_data$alk_t0 else 0,
+    log_L1     = 0,
+    log_dL     = 0,
+    log_alk_s  = 0
   ) -> pl
+  # extra ALK spread: start (or fixed) value, SD in cm (alk_spread 1) or CV1 (alk_spread 2)
+  if (isTRUE(tmb_data$alk_spread %in% c(1L, 2L))) {
+    s0 <- suppressWarnings(as.numeric(unlist(tmb_data[["alk_s_init"]])))
+    if (length(s0) != 1 || !is.finite(s0) || s0 <= 0)
+      s0 <- if (tmb_data$alk_spread == 1L) 0.05 * exp(pl$log_Linf) else 0.2
+    pl$log_alk_s <- log(s0)
+  }
+  # mean lengths at the reference ages from the start values of Linf, k, t0 (alk_param = 1)
+  if (isTRUE(tmb_data$alk_param == 1L)) {
+    k0 <- exp(pl$log_k); li0 <- tmb_data$Linf_init; a0 <- tmb_data$alk_aref
+    l12 <- li0 * (1 - exp(-k0 * (a0 - pl$t0g)))
+    l12 <- pmax(l12, c(0.05, 0.1) * li0)
+    pl$log_L1 <- log(l12[1]); pl$log_dL <- log(max(l12[2] - l12[1], 0.05 * li0))
+  }
   spm_par_defaults_flicc(pl, tmb_data)
 }
 
@@ -713,6 +730,13 @@ fiticc_core <- function(lfd, stklen,
     alk_fixM = NULL,
     alk_growth = NULL,
     alk_nq = NULL,
+    alk_param = NULL,
+    alk_aref = NULL,
+    alk_maxsd = NULL,
+    alk_spread = NULL,
+    alk_robust = NULL,
+    alk_s = NULL,
+    alk_s_fix = NULL,
     rob_eps = 0,
     Lplus = NULL,
     F_re = FALSE,
@@ -883,10 +907,18 @@ fiticc_core <- function(lfd, stklen,
     if ("linf" %in% ag) map$log_Linf <- NULL
     if (!"k" %in% ag) map$log_k <- factor(NA)
     if (!"t0" %in% ag) map$t0g <- factor(NA)
+    if (!isTRUE(tmb_data$alk_spread %in% c(1L, 2L)) || isTRUE(settings$alk_s_fix)) map$log_alk_s <- factor(NA)
+    if (isTRUE(tmb_data$alk_param == 1L)) {          # Linf and t0 derived from L1, L2 and k
+      map$log_Linf <- factor(NA); map$t0g <- factor(NA)
+    } else {
+      map$log_L1 <- factor(NA); map$log_dL <- factor(NA)
+    }
     if (isTRUE(tmb_data$alk_mkk == 1L)) map$log_Mk <- factor(NA)
   } else {
     map$log_k <- factor(NA)
     map$t0g <- factor(NA)
+    map$log_L1 <- factor(NA); map$log_dL <- factor(NA)
+    map$log_alk_s <- factor(NA)
   }
   # male life history: fixed at the input values unless a penalty (prior SD)
   # is given, independently of the female parameters
@@ -1161,9 +1193,17 @@ fiticc_core <- function(lfd, stklen,
   # (= F/k x k), reference points and outputs use the estimated growth
   if (isTRUE(tmb_data$alk_on == 1L)) {
     pl <- obj$env$parList(opt$par)
-    linf_e <- exp(pl$log_Linf); k_e <- exp(pl$log_k)
+    linf_e <- exp(pl$log_Linf); k_e <- exp(pl$log_k); t0_e <- pl$t0g
+    if (isTRUE(tmb_data$alk_param == 1L)) {          # derived from the mean lengths at the reference ages
+      linf_e <- as.numeric(report$Linf); t0_e <- as.numeric(report$t0v)
+    }
     mk_e <- if (tmb_data$alk_mkk == 1L) exp(tmb_data$alk_logM) / k_e else exp(pl$log_Mk)
-    fit$growth <- c(linf = linf_e, k = k_e, t0 = pl$t0g, Mk = mk_e, M = mk_e * k_e)
+    fit$growth <- c(linf = linf_e, k = k_e, t0 = t0_e, Mk = mk_e, M = mk_e * k_e)
+    if (isTRUE(tmb_data$alk_spread == 1L)) fit$growth <- c(fit$growth, sd_age = exp(pl$log_alk_s))
+    if (isTRUE(tmb_data$alk_spread == 2L)) fit$growth <- c(fit$growth, CV1 = exp(pl$log_alk_s))
+    if (isTRUE(tmb_data$alk_param == 1L))
+      fit$growth <- c(fit$growth, L1 = as.numeric(report$L1v), L2 = as.numeric(report$L2v),
+                      A1 = tmb_data$alk_aref[1], A2 = tmb_data$alk_aref[2])
     fit$alk <- alk_list_flicc(alk)                         # the keys, for the ALK diagnostics
     fit$alk_pexp <- report$alk_pexp                        # expected age proportions by length bin and key
     fit$alk_cvl <- as.numeric(report$CVL)[1]
@@ -1420,6 +1460,17 @@ fiticc_core <- function(lfd, stklen,
 #'   input value and M/k = M / k follows the estimated k, so k is informed by both the ALK and the length
 #'   compositions; with \code{settings$alk_fixM = FALSE}, M/k is held at its input value and M follows k. \code{settings$alk_t0} gives the start value of t0 (or its fixed value; default 0); \code{settings$alk_nq} the number of quadrature nodes. Recommended: start values from a
 #'   naive VB fit to the ALK and vague priors \code{t0.prior = c(0, 1)}, \code{linf.prior = c(Lmax, 0.5)}.
+#'   \code{settings$alk_param = "lengths"} estimates the mean lengths at two reference ages and k instead of Linf, k
+#'   and t0 (Schnute 1981; as SS3 L_Amin, L_Amax); Linf and t0 are derived, so priors on Linf and t0 still apply,
+#'   and \code{fit$growth} also gives L1, L2, A1, A2. Reference ages \code{settings$alk_aref} (default: 10\% and
+#'   90\% quantiles of the age at capture). The ALK integral over Linf is untruncated by default and normalised over
+#'   ages on the log scale, so every aged fish keeps a positive probability for every age and the likelihood is
+#'   continuous (a truncated range, \code{settings$alk_maxsd} > 0 SD, makes it jump when a fish leaves the range).
+#'   \code{settings$alk_robust} = e (default 0) uses the robust mixture P = (1 - e) P_model + e / n_age per fish.
+#'   \code{settings$alk_spread} (experimental; ALK only, the growth groups are unchanged) adds spread of length at
+#'   age: \code{"sd"} an estimated additive SD (cm), \code{"cv"} SS3-type CV1 at L(A1) linear in mean length to CVL
+#'   at Linf (estimated CV1), \code{"const"} a total SD of CVL x Linf at every age; \code{"none"} (default).
+#'   Start value \code{settings$alk_s}; \code{settings$alk_s_fix = TRUE} holds it fixed.
 #'
 #' @details
 #' The FLicc model separates:

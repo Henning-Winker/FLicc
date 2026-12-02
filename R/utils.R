@@ -478,7 +478,7 @@ selpars_flicc <- function(fit) {
 
   parlist <- fit$obj$env$parList()
   Sm <- parlist$Sm
-  Linf <- exp(parlist$log_Linf)
+  Linf <- if (!is.null(fit$growth)) fit$growth[["linf"]] else exp(parlist$log_Linf)
 
   sel_type   <- fit$tmb_data$sel_type
   sm_start   <- fit$tmb_data$sm_start
@@ -792,6 +792,9 @@ complete_lfd_bins <- function(dat, len_col = "len", gear_col = "gear", by = NULL
 
 FLQuantLen <- function(dat,midL=FALSE,unit="cm",by_len=NULL) {
   dat <- as.data.frame(dat)
+  if (unit == "cm" && max(as.numeric(dat[, 1]), na.rm = TRUE) > 500)
+    warning("length classes up to ", max(as.numeric(dat[, 1]), na.rm = TRUE), " with unit = \"cm\": lengths in mm? Use unit = \"mm\".",
+            call. = FALSE)
 
   lfd=dat
   gear <- unique(lfd[,2])
@@ -866,8 +869,11 @@ sex_code_flicc <- function(x, strict = TRUE) {
 #'   \item one column per year containing observations
 #' }
 #'
-#' @param df A \code{data.frame} in long format with columns
-#'   \code{len}, \code{year}, \code{data}, and \code{qname}, and optionally
+#' @param df A \code{data.frame} in long format. Tables from other tools are accepted: \code{len_mm} is
+#'   converted to cm, \code{gear}, \code{fleet} or \code{source} name the gear, \code{n} or \code{count} the
+#'   counts; rows with the same length, year and gear (e.g. one per season) are summed. For new code use
+#'   [lfd_flicc()], which also checks species, units and surveys.
+#'   Standard columns: \code{len}, \code{year}, \code{data}, and \code{qname}, and optionally
 #'   \code{sex} (F, M, U; female, male, unsexed; or SS3 codes 1, 2, 0) for
 #'   sex-structured fits. With a sex column, \code{FLQuantLen()} returns one
 #'   \code{FLQuant} per gear with sex in the unit dimension.
@@ -897,6 +903,41 @@ sex_code_flicc <- function(x, strict = TRUE) {
 #' @export
 
 lfd_long_to_wide <- function(df) {
+  # tables from other tools: alias columns (len_mm, source/fleet/gear, n/count), one species and iteration,
+  # and duplicates (e.g. one row per season) summed so that reshape() keeps every fish
+  df <- as.data.frame(df)
+  nms <- names(df)
+  if (!"len" %in% nms) {
+    cm <- .io_find(nms, "len_mm"); cl <- .io_find(nms, "len")
+    if (!is.null(cm)) { df$len <- as.numeric(df[[cm]]) / 10; message("lfd_long_to_wide: '", cm, "' converted from mm to cm") }
+    else if (!is.null(cl)) df$len <- as.numeric(df[[cl]])
+    else stop("no length column (len, len_cm, length or len_mm).")
+  }
+  if (!"qname" %in% nms) {
+    cg <- .io_find(nms, "gear"); if (is.null(cg)) stop("no gear column (qname, gear, fleet or source).")
+    df$qname <- df[[cg]]
+  }
+  if (!"data" %in% nms) {
+    cn <- .io_find(nms, "n"); if (is.null(cn)) stop("no count column (data, n, count or freq).")
+    df$data <- as.numeric(df[[cn]])
+  }
+  if (!"year" %in% nms) { cy <- .io_find(nms, "year"); if (is.null(cy)) stop("no year column."); df$year <- df[[cy]] }
+  for (k in c("species", "iter")) {
+    ck <- .io_find(nms, k)
+    if (!is.null(ck) && length(unique(df[[ck]])) > 1)
+      stop("the table holds several ", if (k == "iter") "iterations" else "species", " (column '", ck,
+           "'): subset it first, or use lfd_flicc(species = , iter = ).")
+  }
+  keep <- c("len", "year", "data", "qname", intersect(c("sex", "unit"), names(df)))
+  gq <- if (is.factor(df$qname)) levels(droplevels(as.factor(df$qname))) else unique(as.character(df$qname))
+  key <- setdiff(keep, "data")
+  if (anyDuplicated(df[, key, drop = FALSE])) {
+    other <- setdiff(nms, c(keep, .io_alias$len_mm, .io_alias$n, "species", "iter", "source", "gear", "fleet", "len_cm", "length"))
+    message("lfd_long_to_wide: rows with the same length, year and gear summed",
+            if (length(other)) paste0(" (over ", paste(other, collapse = ", "), ")") else "")
+    df <- stats::aggregate(stats::as.formula(paste("data ~", paste(key, collapse = " + "))), df[, keep], sum)
+  }
+  df$qname <- factor(as.character(df$qname), levels = gq)
   # sex (optional): a column 'sex' (or 'unit' with sex codes) is carried into
   # the gear label as "gear@F", "gear@M", "gear@U"; FLQuantLen() turns these
   # into the unit dimension of each gear
@@ -914,9 +955,7 @@ lfd_long_to_wide <- function(df) {
 
   gears <- split(df, df$qname)
 
-  out <- do.call(
-    rbind,
-    lapply(names(gears), function(g) {
+  wl <- lapply(names(gears), function(g) {
       d <- gears[[g]]
 
       # keep only len, year, data for reshape
@@ -936,7 +975,14 @@ lfd_long_to_wide <- function(df) {
       w <- w[, c("len", "gear", setdiff(names(w), c("len", "gear"))), drop = FALSE]
       w
     })
-  )
+  # gears sampled in different years: the same year columns for all (0 = not sampled), missing cells 0
+  yrs <- sort(unique(unlist(lapply(wl, function(w) setdiff(names(w), c("len", "gear"))))))
+  out <- do.call(rbind, lapply(wl, function(w) {
+    for (y in setdiff(yrs, names(w))) w[[y]] <- 0
+    w <- w[, c("len", "gear", yrs), drop = FALSE]
+    w[yrs][is.na(w[yrs])] <- 0
+    w
+  }))
 
   rownames(out) <- NULL
   out

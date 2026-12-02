@@ -227,7 +227,18 @@ estimated inside the model: Linf, k and t0 by default (\code{settings$alk_growth
 \code{c("linf", "k")} fixes t0 at \code{settings$alk_t0}). By default M is held at its
 input value and M/k = M / k follows the estimated k, so k is informed by both the ALK and the length
 compositions; with \code{settings$alk_fixM = FALSE}, M/k is held at its input value and M follows k. \code{settings$alk_t0} gives the start value of t0 (or its fixed value; default 0); \code{settings$alk_nq} the number of quadrature nodes. Recommended: start values from a
-naive VB fit to the ALK and vague priors \code{t0.prior = c(0, 1)}, \code{linf.prior = c(Lmax, 0.5)}.}
+naive VB fit to the ALK and vague priors \code{t0.prior = c(0, 1)}, \code{linf.prior = c(Lmax, 0.5)}.
+\code{settings$alk_param = "lengths"} estimates the mean lengths at two reference ages and k instead of Linf, k
+and t0 (Schnute 1981; as SS3 L_Amin, L_Amax); Linf and t0 are derived, so priors on Linf and t0 still apply,
+and \code{fit$growth} also gives L1, L2, A1, A2. Reference ages \code{settings$alk_aref} (default: 10\\% and
+90\\% quantiles of the age at capture). The ALK integral over Linf is untruncated by default and normalised over
+ages on the log scale, so every aged fish keeps a positive probability for every age and the likelihood is
+continuous (a truncated range, \code{settings$alk_maxsd} > 0 SD, makes it jump when a fish leaves the range).
+\code{settings$alk_robust} = e (default 0) uses the robust mixture P = (1 - e) P_model + e / n_age per fish.
+\code{settings$alk_spread} (experimental; ALK only, the growth groups are unchanged) adds spread of length at
+age: \code{"sd"} an estimated additive SD (cm), \code{"cv"} SS3-type CV1 at L(A1) linear in mean length to CVL
+at Linf (estimated CV1), \code{"const"} a total SD of CVL x Linf at every age; \code{"none"} (default).
+Start value \code{settings$alk_s}; \code{settings$alk_s_fix = TRUE} holds it fixed.}
 
 \item{sel_fixed}{Optional named list (by gear) of selectivity parameters
 fixed at given values on the length scale, with the names used by
