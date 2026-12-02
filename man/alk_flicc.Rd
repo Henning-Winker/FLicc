@@ -4,7 +4,15 @@
 \alias{alk_flicc}
 \title{Age-length key for growth estimation in FLicc}
 \usage{
-alk_flicc(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NULL)
+alk_flicc(
+  data,
+  gears,
+  year = NULL,
+  timing = 0.5,
+  iter = 1,
+  sex = NULL,
+  species = NULL
+)
 }
 \arguments{
 \item{data}{aged fish in one of these formats:
@@ -13,7 +21,12 @@ alk_flicc(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NULL)
 (F, M, U) and \code{year} (then \code{year} may be omitted if the frame holds one year);
 \item \code{FLPar} of counts with dimensions age x len (x unit) (x iter), as an age-length key sample of FLRef
 (\code{alk.sample()}); a \code{unit} (or \code{sex}) dimension holds sexes (F, M, U);
-\item \code{FLPars} of such \code{FLPar}s named by year (FLRef format): one key per year.
+\item \code{FLPars} of such \code{FLPar}s named by year (FLRef format): one key per year;
+\item a list named by sex (\code{F}, \code{M}, \code{U}) of \code{FLPar} or \code{FLPars} (keys by sex, e.g. of a sex-structured OM);
+\item a CSV file or table of other tools, e.g. FLOSS \code{bio.csv} (one row per fish with \code{len_mm}, \code{age} (NA when
+not aged), \code{source}, \code{year}): \code{len_mm} is converted to cm, rows are kept for \code{gears} when a gear column
+(\code{gear}, \code{source}, \code{fleet}) is present, unaged fish are dropped, \code{unit} with sex codes is read as \code{sex},
+and a table with several years gives one key per year.
 Lengths are lower limits of the length classes (as in FLRef and FLicc).
 }}
 
@@ -28,6 +41,8 @@ when selectivity is length-based).}
 
 \item{sex}{sexes to use (any of "F", "M", "U"); default all. A one-sex fit pools the selected sexes (common
 growth); growth by sex is not yet available.}
+
+\item{species}{species to keep when the table holds several (column \code{species}).}
 }
 \value{
 an object of class \code{flicc_alk}, or a list of them (one per year) for an \code{FLPars}.

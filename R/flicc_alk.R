@@ -14,13 +14,19 @@
 #'     (F, M, U) and `year` (then `year` may be omitted if the frame holds one year);
 #'   * `FLPar` of counts with dimensions age x len (x unit) (x iter), as an age-length key sample of FLRef
 #'     (`alk.sample()`); a `unit` (or `sex`) dimension holds sexes (F, M, U);
-#'   * `FLPars` of such `FLPar`s named by year (FLRef format): one key per year.
+#'   * `FLPars` of such `FLPar`s named by year (FLRef format): one key per year;
+#'   * a list named by sex (`F`, `M`, `U`) of `FLPar` or `FLPars` (keys by sex, e.g. of a sex-structured OM);
+#'   * a CSV file or table of other tools, e.g. FLOSS `bio.csv` (one row per fish with `len_mm`, `age` (NA when
+#'     not aged), `source`, `year`): `len_mm` is converted to cm, rows are kept for `gears` when a gear column
+#'     (`gear`, `source`, `fleet`) is present, unaged fish are dropped, `unit` with sex codes is read as `sex`,
+#'     and a table with several years gives one key per year.
 #'   Lengths are lower limits of the length classes (as in FLRef and FLicc).
 #' @param gears gear(s) the fish were sampled from (for diagnostics; P(age | length) does not depend on the gear
 #'   when selectivity is length-based).
 #' @param year year of the sample (one of the fitted years); taken from the names of an `FLPars`.
 #' @param timing sampling time within the year (fraction of the year; 0.5 = mid-year, the mean of year-round sampling).
 #' @param iter iteration of an `FLPar`/`FLPars` with several iterations (simulations); default 1.
+#' @param species species to keep when the table holds several (column `species`).
 #' @param sex sexes to use (any of "F", "M", "U"); default all. A one-sex fit pools the selected sexes (common
 #'   growth); growth by sex is not yet available.
 #' @return an object of class `flicc_alk`, or a list of them (one per year) for an `FLPars`.
@@ -33,7 +39,21 @@
 #' fit <- fiticc(lfd, stklen, sel_fun, catch_by_gear, alk = keys, settings = list(alk_t0 = -0.5))
 #' }
 #' @export
-alk_flicc <- function(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NULL) {
+alk_flicc <- function(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NULL, species = NULL) {
+  if (is.character(data) && length(data) == 1) data <- utils::read.csv(data, stringsAsFactors = FALSE)
+  # keys by sex: a list named F, M, U of FLPar or FLPars (e.g. FLRef keys of a sex-structured OM)
+  if (is.list(data) && !inherits(data, "FLPars") && !is.data.frame(data) && !is.null(names(data)) &&
+      all(!is.na(sex_code_flicc(names(data), strict = FALSE)))) {
+    sx <- sex_code_flicc(names(data))
+    tag <- function(z, s) { d <- if (inherits(z, "FLPar")) alk_flpar_df(z, iter) else as.data.frame(z); d$sex <- s; d }
+    parts <- Map(function(z, s) {
+      if (inherits(z, "FLPars")) {
+        yy <- names(z); if (is.null(yy)) stop("an FLPars of age-length keys needs year names.")
+        do.call(rbind, Map(function(zz, y) { d <- tag(zz, s); if (nrow(d)) d$year <- as.numeric(y); d }, z, yy))
+      } else tag(z, s)
+    }, data, sx)
+    return(alk_flicc(do.call(rbind, parts), gears = gears, year = year, timing = timing, sex = sex))
+  }
   if (inherits(data, "FLPars")) {
     yrs <- names(data)
     if (is.null(yrs) || any(!nzchar(yrs))) stop("an FLPars of age-length keys needs year names.")
@@ -45,17 +65,23 @@ alk_flicc <- function(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NU
     return(keys)
   }
   if (inherits(data, "FLPar")) data <- alk_flpar_df(data, iter)
-  data <- as.data.frame(data)
+  data <- alk_table_flicc(as.data.frame(data), gears = gears, iter = iter, species = species)
   if (!all(c("age", "len") %in% names(data))) stop("data needs columns 'age' and 'len'.")
-  if (is.null(data$n)) data$n <- 1
-  if (!is.null(data$year)) {
+  if (!"n" %in% names(data)) data$n <- 1
+  if ("year" %in% names(data)) {
     if (is.null(year)) {
-      year <- unique(data$year)
-      if (length(year) != 1) stop("data holds several years: give 'year' or one key per year.")
+      year <- sort(unique(data$year))
+      if (length(year) > 1) {     # one key per year
+        keys <- lapply(year, function(y) alk_flicc(data[data$year == y, ], gears = gears, year = y,
+                                                   timing = timing, sex = sex))
+        keys <- keys[!vapply(keys, is.null, TRUE)]
+        if (!length(keys)) stop("no aged fish in any year.")
+        return(keys)
+      }
     }
-    data <- data[data$year == year, ]
+    data <- data[data$year %in% year, ]
   }
-  if (!is.null(data$sex)) {
+  if ("sex" %in% names(data)) {
     data$sex <- as.character(data$sex)
     if (!is.null(sex)) data <- data[data$sex %in% sex, ]
   } else if (!is.null(sex)) warning("data have no sex information: 'sex' ignored.", call. = FALSE)
@@ -65,6 +91,37 @@ alk_flicc <- function(data, gears, year = NULL, timing = 0.5, iter = 1, sex = NU
   if (!nrow(data)) { warning("no aged fish in ", year, ".", call. = FALSE); return(NULL) }
   structure(list(data = data, gears = gears, year = as.numeric(year), timing = as.numeric(timing)),
             class = "flicc_alk")
+}
+
+# per-fish or count tables from other tools (FLOSS bio.csv: len_mm, source, iter, species, age NA for unaged
+# fish; sex or unit with sex codes) to columns age, len (cm), n, sex, year
+alk_table_flicc <- function(d, gears = NULL, iter = 1, species = NULL) {
+  nms <- names(d)
+  csp <- .io_find(nms, "species"); ci <- .io_find(nms, "iter"); cg <- .io_find(nms, "gear")
+  if (!is.null(csp)) {
+    sps <- unique(as.character(d[[csp]]))
+    if (!is.null(species)) d <- d[d[[csp]] %in% species, ]
+    else if (length(sps) > 1) stop("the table holds several species (", paste(sps, collapse = ", "), "): give species = .")
+  }
+  if (!is.null(ci) && length(unique(d[[ci]])) > 1) d <- d[d[[ci]] == unique(d[[ci]])[iter], ]
+  if (!is.null(cg) && !is.null(gears) && any(d[[cg]] %in% gears)) d <- d[d[[cg]] %in% gears, ]
+  if (!"len" %in% names(d)) {
+    cm <- .io_find(nms, "len_mm"); cl <- .io_find(nms, "len")
+    if (!is.null(cm)) d$len <- as.numeric(d[[cm]]) / 10 else if (!is.null(cl)) d$len <- as.numeric(d[[cl]])
+  }
+  cy <- .io_find(names(d), "year"); if (!is.null(cy) && cy != "year") d$year <- d[[cy]]
+  cn <- .io_find(names(d), "n"); if (!is.null(cn) && cn != "n") d$n <- d[[cn]]
+  if (!"sex" %in% names(d)) {
+    cs <- .io_find(names(d), "sex") %||% .io_find(names(d), "unit")
+    if (!is.null(cs)) {
+      sc <- sex_code_flicc(d[[cs]], strict = FALSE)
+      if (anyNA(sc)) stop("column '", cs, "' holds ", paste(utils::head(unique(d[[cs]][is.na(sc)]), 5), collapse = ", "),
+                          ": FLicc uses unit/sex for F, M, U only.")
+      if (any(sc != "U")) d$sex <- sc
+    }
+  } else d$sex <- sex_code_flicc(d$sex)
+  if ("age" %in% names(d)) d <- d[!is.na(d[["age"]]), ]                     # unaged fish (FLOSS bio.csv)
+  d
 }
 
 # FLPar of counts (age x len [x unit/sex] [x iter]) to a long data frame of one iteration
@@ -81,7 +138,12 @@ alk_flpar_df <- function(x, iter = 1) {
   out <- data.frame(age = as.numeric(as.character(d$age)), len = as.numeric(as.character(d$len)), n = d$data)
   if (length(sx)) {
     s <- as.character(d[[sx[1]]])
-    if (!all(s %in% c("unique", "all"))) out$sex <- s
+    if (!all(s %in% c("unique", "all"))) {
+      sc <- sex_code_flicc(s, strict = FALSE)
+      if (anyNA(sc)) stop("FLPar age-length key: unit holds ", paste(unique(s[is.na(sc)]), collapse = ", "),
+                          "; FLicc uses unit for sex (F, M, U).")
+      out$sex <- sc
+    }
   }
   out[is.finite(out$n) & out$n > 0, ]
 }
