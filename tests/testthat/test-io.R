@@ -56,3 +56,15 @@ test_that("lbspr_flicc shifts mid-points to lower bounds", {
   expect_equal(c(x$lhpar["linf"]), 10)
   expect_equal(c(x$lhpar["k"]), 0.2)
 })
+
+test_that("lfd_long_to_wide accepts FLOSS columns, sums seasons and fills years", {
+  d <- rbind(expand.grid(len_mm = c(100, 120), year = 2020:2021, season = 1:2, source = "traps",
+                         stringsAsFactors = FALSE),
+             expand.grid(len_mm = c(100, 120), year = 2019:2021, season = 1, source = "survey",
+                         stringsAsFactors = FALSE))
+  d$n <- 1
+  w <- suppressMessages(lfd_long_to_wide(d))
+  expect_equal(names(w), c("len", "gear", "2019", "2020", "2021"))
+  expect_equal(sum(w[w$gear == "traps", -(1:2)]), 8)
+  expect_error(lfd_long_to_wide(transform(d, species = rep(c("a", "b"), length.out = nrow(d)))), "species")
+})
