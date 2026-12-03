@@ -610,7 +610,7 @@ fmsy_flicc <- function(prbrp, fit = NULL, s = 0.7,
 
     if (upper > lower) {
       obj <- function(f) {
-        -yield_eq_flicc(
+        -yeql(
           fit = fit,
           F = f,
           nyears = nyears,
