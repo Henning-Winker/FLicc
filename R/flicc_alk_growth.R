@@ -310,7 +310,8 @@ status_flicc <- function(fit, s = 0.7, sprref = 40, msy = TRUE, level = 0.95, nF
 #' @param msy Include `SSB/SSBmsy`.
 #' @param truth Optional data frame with `year`, `metric` (as in [status_flicc()]) and `value`; or with `year` and
 #'   any of the columns `spr`, `bbspr40` and `bbmsy`, which are converted.
-#' @param ci Draw intervals.
+#' @param ci Intervals: `"ribbon"`, `"lines"` (dotted bounds), `"none"`, or `"auto"` (default: ribbons for one or
+#'   two fits, lines for more, so that overlapping bands stay readable). `TRUE`/`FALSE` are `"auto"`/`"none"`.
 #' @param colours Optional colours by fit.
 #' @return A `ggplot` object.
 #' @examples
@@ -318,7 +319,8 @@ status_flicc <- function(fit, s = 0.7, sprref = 40, msy = TRUE, level = 0.95, nF
 #' plot_status(cmp$fits, s = 0.69, truth = data.frame(year = 2016:2025, spr = spr_true, bbspr40 = b40, bbmsy = bmsy))
 #' }
 #' @export
-plot_status <- function(fit, s = 0.7, sprref = 40, msy = TRUE, truth = NULL, ci = TRUE, colours = NULL) {
+plot_status <- function(fit, s = 0.7, sprref = 40, msy = TRUE, truth = NULL, ci = c("auto", "ribbon", "lines", "none"),
+                        colours = NULL) {
   fits <- if (inherits(fit, "flicc_tmb_fit") || !is.null(fit$report)) list(fit) else fit
   if (is.null(names(fits))) names(fits) <- paste("fit", seq_along(fits))
   st <- do.call(rbind, lapply(names(fits), function(n) cbind(fit = n, status_flicc(fits[[n]], s = s, sprref = sprref,
@@ -327,9 +329,17 @@ plot_status <- function(fit, s = 0.7, sprref = 40, msy = TRUE, truth = NULL, ci 
   lev <- levels(st$metric)
   pal <- colours %||% stats::setNames(c("grey45", "#E69F00", "#08519c", "#009E73", "#CC79A7", "#a63603",
                                         "#56B4E9")[seq_along(fits)], names(fits))
-  p <- ggplot2::ggplot(st, ggplot2::aes(year, est, colour = fit))
-  if (ci) p <- p + ggplot2::geom_ribbon(ggplot2::aes(ymin = lwr, ymax = upr, fill = fit), colour = NA, alpha = 0.12)
-  p <- p + ggplot2::geom_line(linewidth = 0.8) + ggplot2::geom_hline(yintercept = 1, linetype = 3)
+  if (isTRUE(ci)) ci <- "auto"
+  if (isFALSE(ci)) ci <- "none"
+  ci <- match.arg(ci)
+  if (ci == "auto") ci <- if (length(fits) <= 2) "ribbon" else "lines"
+  p <- ggplot2::ggplot(st, ggplot2::aes(year, est, colour = fit)) +
+    ggplot2::geom_hline(yintercept = 1, linetype = 3, colour = "grey40")
+  if (ci == "ribbon") p <- p + ggplot2::geom_ribbon(ggplot2::aes(ymin = lwr, ymax = upr, fill = fit), colour = NA,
+                                                    alpha = 0.15)
+  if (ci == "lines") p <- p + ggplot2::geom_line(ggplot2::aes(y = lwr), linetype = 3, linewidth = 0.4) +
+    ggplot2::geom_line(ggplot2::aes(y = upr), linetype = 3, linewidth = 0.4)
+  p <- p + ggplot2::geom_line(linewidth = 0.9) + ggplot2::geom_point(size = 1.2)
   if (!is.null(truth)) {
     if (!"metric" %in% names(truth)) {
       cols <- c(spr = lev[1], bbspr40 = lev[2], bbmsy = "SSB/SSBmsy")
@@ -340,12 +350,15 @@ plot_status <- function(fit, s = 0.7, sprref = 40, msy = TRUE, truth = NULL, ci 
     truth <- truth[truth$metric %in% lev & truth$year %in% st$year, ]
     truth$metric <- factor(truth$metric, lev)
     p <- p + ggplot2::geom_line(data = truth, ggplot2::aes(year, value), inherit.aes = FALSE, colour = "black",
-                                linetype = 2, linewidth = 0.7)
+                                linetype = 2, linewidth = 1) +
+      ggplot2::geom_point(data = truth, ggplot2::aes(year, value), inherit.aes = FALSE, colour = "black", shape = 1,
+                          size = 1.6)
   }
   p + ggplot2::scale_colour_manual(values = pal, name = NULL) + ggplot2::scale_fill_manual(values = pal, name = NULL) +
     ggplot2::facet_wrap(~metric, scales = "free_y") +
     ggplot2::scale_x_continuous(breaks = function(l) unique(round(pretty(l, n = 4)))) +
-    ggplot2::labs(x = NULL, y = NULL, subtitle = paste0("Beverton-Holt steepness ", round(s, 2),
-                                                        if (!is.null(truth)) "; truth dashed" else "")) +
+    ggplot2::labs(x = NULL, y = "Relative to reference", subtitle = paste0("Beverton-Holt steepness ", round(s, 2),
+                  if (!is.null(truth)) "; truth dashed (open circles)" else "",
+                  if (ci != "none") paste0("; 95% intervals", if (ci == "lines") " dotted" else "") else "")) +
     ggplot2::theme_bw() + ggplot2::theme(legend.position = "bottom")
 }

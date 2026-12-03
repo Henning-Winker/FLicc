@@ -10,7 +10,7 @@ plot_status(
   sprref = 40,
   msy = TRUE,
   truth = NULL,
-  ci = TRUE,
+  ci = c("auto", "ribbon", "lines", "none"),
   colours = NULL
 )
 }
@@ -26,7 +26,8 @@ plot_status(
 \item{truth}{Optional data frame with \code{year}, \code{metric} (as in \code{\link[=status_flicc]{status_flicc()}}) and \code{value}; or with \code{year} and
 any of the columns \code{spr}, \code{bbspr40} and \code{bbmsy}, which are converted.}
 
-\item{ci}{Draw intervals.}
+\item{ci}{Intervals: \code{"ribbon"}, \code{"lines"} (dotted bounds), \code{"none"}, or \code{"auto"} (default: ribbons for one or
+two fits, lines for more, so that overlapping bands stay readable). \code{TRUE}/\code{FALSE} are \code{"auto"}/\code{"none"}.}
 
 \item{colours}{Optional colours by fit.}
 }
