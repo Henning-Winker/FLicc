@@ -54,6 +54,7 @@ export(resolve_f_input_flicc)
 export(calc_Z_l)
 export(nf_from_flicc)
 export(flicc_refpars)
+export(flicc_ridgeplot)
 export(pop_model_flicc)
 
 # --- Equilibrium quantities ---
