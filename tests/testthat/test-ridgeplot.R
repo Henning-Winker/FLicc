@@ -1,0 +1,12 @@
+test_that("flicc_ridgeplot returns a ggplot for FLQuants and a single FLQuant", {
+  data(alfonsino, package = "FLicc", envir = environment())
+  p <- flicc_ridgeplot(lfd_alfonsino)
+  expect_s3_class(p, "ggplot")
+  expect_s3_class(flicc_ridgeplot(lfd_alfonsino[[1]]), "ggplot")
+  lhp <- attr(stklen_alfonsino, "lhpar")
+  p2 <- flicc_ridgeplot(lfd_alfonsino, lhpar = lhp)
+  expect_s3_class(p2, "ggplot")
+  expect_true(length(p2$layers) >= 2)                   # ridges + cohort lines (+ reference lines)
+  expect_error(flicc_ridgeplot(lfd_alfonsino, cohorts = TRUE), "linf and k")
+  expect_error(flicc_ridgeplot(lfd_alfonsino, scale = -1), "positive")
+})
