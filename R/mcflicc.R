@@ -359,12 +359,9 @@ mc_flicc <- function(
   for (nm in flq_names) mc[[nm]][] <- NA
 
   # 5. Paralell computing
+  if (parallel) parallel <- parallel_ok_flicc("mc_flicc")
   if (parallel) {
-    requireNamespace("foreach")
-    requireNamespace("doFuture")
-    requireNamespace("future")
-    requireNamespace("progressr")
-
+    `%dofuture%` <- doFuture::`%dofuture%`
     doFuture::registerDoFuture()
 
     if (!is.null(workers)) {

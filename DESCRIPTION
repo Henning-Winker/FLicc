@@ -14,8 +14,7 @@ Roxygen: list(markdown = TRUE)
 Depends:
   FLCore (>= 2.6.16),
   ggplot2,
-  ggplotFL,
-  doFuture
+  ggplotFL
 Imports:
   statmod,
   methods,
@@ -26,6 +25,9 @@ LinkingTo:
     TMB,
     RcppEigen
 Suggests:
+    doFuture,
+    foreach,
+    future,
     testthat,
     knitr,
     rmarkdown
