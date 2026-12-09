@@ -746,8 +746,9 @@ flicc.sa <- function(stk, idx = NULL, args, tracking,
   }
 
   # --- Fit across iterations ----------------------------------------------
+  if (parallel) parallel <- parallel_ok_flicc("flicc.sa")
   if (parallel) {
-    requireNamespace("foreach"); requireNamespace("doFuture"); requireNamespace("future")
+    `%dofuture%` <- doFuture::`%dofuture%`
     doFuture::registerDoFuture()
     if (!is.null(workers)) {
       old_plan <- future::plan()

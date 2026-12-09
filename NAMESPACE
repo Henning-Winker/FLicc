@@ -4,7 +4,6 @@ import("TMB")
 import("FLCore")
 import("ggplot2", except = "%+%")
 import("ggplotFL", except = "%+%")
-import("doFuture")
 importFrom("progressr",
   "progressor")
 importFrom("scales",
