@@ -712,11 +712,8 @@ scientific content. If you find an error, please
 
 ## Licence
 
-Copyright © Food and Agriculture Organization of the United Nations (FAO).
-
 `FLicc` is released under the GNU General Public License, version 3 or later
-(GPL-3); see [LICENSE.md](LICENSE.md). The licence is provisional, pending
-formal FAO open-source clearance.
+(GPL-3); see [LICENSE.md](LICENSE.md).
 
 ---
 
