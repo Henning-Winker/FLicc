@@ -474,3 +474,50 @@ plot_alk_growth <- function(x, ages = NULL, year = NULL, width = 0.9, sel_width 
     ggplot2::theme(legend.position = "top", panel.grid.minor = ggplot2::element_blank(),
                    plot.caption = ggplot2::element_text(hjust = 0, size = 8))
 }
+
+#' Plot SPR by year for given, external and internal growth
+#'
+#' SPR by year with 95% intervals of the fits in one or several [alk_compare_flicc()] results: the given growth
+#' (for example the true or a published life history), external growth (von Bertalanffy fixed) and internal growth
+#' (FLicc ALK option). One panel per comparison, for example per gear the fish were aged from.
+#'
+#' @param x An [alk_compare_flicc()] result, or a named list of them (one panel each).
+#' @param truth Optional data frame with `year` and `spr` (for example the operating model's truth), drawn dashed.
+#' @param ref Optional SPR reference level drawn as a dotted line (for example 0.4).
+#' @param colours Colours of the given, external and internal fits.
+#' @param labels Labels of the given, external and internal fits.
+#' @return A `ggplot` object.
+#' @seealso [alk_compare_flicc()], [plot_alk_growth()]
+#' @examples
+#' \dontrun{
+#' plot_alk_spr(cmp, truth = truth_snapper)
+#' }
+#' @export
+plot_alk_spr <- function(x, truth = NULL, ref = NULL, colours = c("grey40", "#e08214", "#2166ac"),
+                         labels = c("Given growth", "External", "Internal")) {
+  if (inherits(x, "flicc_alk_cmp")) x <- list(x)
+  if (is.null(names(x))) names(x) <- vapply(x, function(z) paste(unique(alk_long_flicc(z$alk)$gears), collapse = "+"), "")
+  d <- do.call(rbind, lapply(names(x), function(n) if (!is.null(x[[n]]$spr)) data.frame(panel = n, x[[n]]$spr)))
+  d$panel <- factor(d$panel, names(x))
+  d$fit <- factor(d$fit, c("given", "external", "internal"), labels)
+  cols <- stats::setNames(colours, labels)
+  p <- ggplot2::ggplot(d, ggplot2::aes(year, spr, colour = fit, fill = fit)) +
+    ggplot2::geom_ribbon(ggplot2::aes(ymin = lwr, ymax = upr), alpha = 0.12, colour = NA) +
+    ggplot2::geom_line(linewidth = 0.8)
+  sub <- "FLicc fits with 95% intervals"
+  if (!is.null(truth)) {
+    tr <- truth[truth$year >= min(d$year) & truth$year <= max(d$year), c("year", "spr")]
+    p <- p + ggplot2::geom_line(data = tr, ggplot2::aes(year, spr), inherit.aes = FALSE, linetype = 2)
+    sub <- paste0(sub, "; truth dashed")
+  }
+  if (!is.null(ref)) {
+    p <- p + ggplot2::geom_hline(yintercept = ref, linetype = 3, colour = "darkgreen")
+    sub <- paste0(sub, "; SPR ", ref, " dotted")
+  }
+  p + ggplot2::facet_wrap(~panel) +
+    ggplot2::scale_colour_manual(values = cols, name = NULL) +
+    ggplot2::scale_fill_manual(values = cols, name = NULL) +
+    ggplot2::scale_y_continuous(limits = c(0, NA)) +
+    ggplot2::labs(x = NULL, y = "SPR", subtitle = sub) +
+    ggplot2::theme_bw() + ggplot2::theme(legend.position = "top", panel.grid.minor = ggplot2::element_blank())
+}

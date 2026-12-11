@@ -82,19 +82,7 @@ plot_alk_growth(cmp)
 
 
 ## ----spr-plot, fig.height = 4-------------------------------------------------
-spr <- do.call(rbind, lapply(names(cmp), function(n) data.frame(study = n, cmp[[n]]$spr)))
-spr$study <- factor(spr$study, names(cmp))
-spr$fit <- factor(spr$fit, c("given", "external", "internal"), c("True growth", "External", "Internal"))
-ggplot(spr, aes(year, spr, colour = fit, fill = fit)) +
-  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.12, colour = NA) +
-  geom_line(linewidth = 0.8) +
-  geom_line(data = truth_snapper[truth_snapper$year >= 2020, ], aes(year, spr), inherit.aes = FALSE,
-            linetype = 2) +
-  facet_wrap(~study) + ylim(0, 1) +
-  scale_colour_manual(values = c("grey40", "#e08214", "#2166ac"), name = NULL) +
-  scale_fill_manual(values = c("grey40", "#e08214", "#2166ac"), name = NULL) +
-  labs(x = NULL, y = "SPR", subtitle = "FLicc fits (95% intervals) and true equilibrium SPR (dashed)") +
-  theme_bw() + theme(legend.position = "top")
+plot_alk_spr(cmp, truth = truth_snapper, ref = 0.4)
 
 
 ## ----diag, fig.height = 6-----------------------------------------------------
