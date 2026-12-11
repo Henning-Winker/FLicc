@@ -97,6 +97,14 @@ alk_curve_flicc <- function(fit, amax, timing) {
   data.frame(age = a, L = pmax(L, 0), sd = cvl * pmax(L, 0))
 }
 
+# panel label of each key: year (gears), with the sampling time when several keys share year and gears
+alk_panel_flicc <- function(keys) {
+  lab <- paste0(keys$year, " (", keys$gears, ")")
+  dup <- lab %in% lab[duplicated(lab)]
+  lab[dup] <- paste0(lab[dup], ", t ", formatC(keys$timing[dup], format = "f", digits = 2))
+  lab
+}
+
 #' Plot the fit to the age-length keys
 #'
 #' Observed age-length data of each key (bubbles: fish aged by age and length bin) with
@@ -116,9 +124,8 @@ alk_curve_flicc <- function(fit, amax, timing) {
 plot_alk_fit <- function(fit, naive = TRUE, band = TRUE) {
   d <- alk_cells_flicc(fit)
   mn <- alk_means_flicc(d)
-  lab <- function(k) paste0(k$year, " (", k$gears, ")")
   keys <- unique(d[, c("key", "gears", "year", "timing")])
-  keys$panel <- lab(keys)
+  keys$panel <- alk_panel_flicc(keys)
   d$panel <- keys$panel[match(d$key, keys$key)]; mn$panel <- keys$panel[match(mn$key, keys$key)]
   t0 <- fit$growth[["t0"]]
   cur <- do.call(rbind, lapply(seq_len(nrow(keys)), function(j) {
@@ -127,7 +134,7 @@ plot_alk_fit <- function(fit, naive = TRUE, band = TRUE) {
       vb <- vb_naive_flicc(d[d$key == keys$key[j], ], t0, keys$timing[j])
       if (all(is.finite(vb))) {
         nv <- cc; nv$L <- vb[["linf"]] * (1 - exp(-vb[["k"]] * (nv$age + keys$timing[j] - t0)))
-        nv$sd <- NA; nv$what <- sprintf("naive VB (Linf %.1f, k %.2f)", vb[["linf"]], vb[["k"]])
+        nv$sd <- NA; nv$what <- "naive VB (fitted to each key)"
         cc <- rbind(cc, nv)
       }
     }
@@ -182,7 +189,7 @@ plot_alk_resid <- function(x, type = c("osa", "pearson"), fit = NULL, means = TR
   if (!is.data.frame(x)) { fit <- x; x <- resid_alk_flicc(x, type = type) }
   type <- attr(x, "type") %||% type
   keys <- unique(x[, c("key", "gears", "year", "timing")])
-  keys$panel <- paste0(keys$year, " (", keys$gears, ")")
+  keys$panel <- alk_panel_flicc(keys)
   x$panel <- keys$panel[match(x$key, keys$key)]
   d <- x[is.finite(x$resid), ]
   if (qq) return(ggplot2::ggplot(d, ggplot2::aes(sample = resid)) +

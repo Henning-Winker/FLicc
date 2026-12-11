@@ -1,0 +1,216 @@
+---
+title: "Growth from age-length keys in FLicc: a snapper example"
+subtitle: "External (von Bertalanffy fitted outside) versus internal growth (FLicc ALK option)"
+author: "Henning Winker"
+date: "December 2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.width = 8, fig.height = 5, dpi = 110,
+                      comment = "#>")
+```
+
+# What this guide shows
+
+Growth parameters for length-based assessments are often taken from a von Bertalanffy curve fitted to a sample of
+aged fish. When the fish were aged from a fishery catch, the sample carries the selectivity of the gear: at young
+ages only the fast growers are long enough to be caught, and a dome-shaped gear also misses the largest old fish.
+The fitted curve then describes the fish the gear caught, not the population.
+
+FLicc can use the aged fish in two ways:
+
+* **External growth.** `vb_alk_flicc()` fits a von Bertalanffy curve to the aged fish. The growth is then fixed in
+  the assessment, as is common practice.
+* **Internal growth.** The aged fish enter `fiticc(alk = )` as an age-length key, and growth is estimated jointly
+  with the length compositions. The key enters as the probability of age given length, so the selectivity of the
+  gear the fish were aged from cancels out at each length.
+
+The example is a simulated two-spot red snapper (*Lutjanus bohar*) from the FLicc paper. Its operating model has
+growth-type groups, so fishing is length-selective within cohorts as for real gears. One ageing study in 2025 aged
+250 fish from the hook-and-line catch (the main gear, logistic selectivity) and 250 from the gillnet catch
+(dome-shaped selectivity). Because the data are simulated, the true growth and stock status are known.
+
+# Data
+
+```{r data}
+library(FLicc)
+library(ggplot2)
+data(snapper)
+lhpar_snapper                     # true life history (M fixed at its true value in all fits below)
+head(ages_snapper)                # one row per aged fish
+table(ages_snapper$gear)
+```
+
+`lfd_snapper` holds the length compositions of the three gears for 2020--2025 and `catch_snapper` the catch by
+gear, which weights the gears in a joint fit.
+
+```{r lfd, fig.height = 6}
+plot_lfd(lfd_snapper)
+```
+
+The settings for all fits: the three gears fitted jointly, each with its own selectivity shape, growth-type groups
+and a Dirichlet-multinomial likelihood with estimated weighting.
+
+```{r settings}
+sel      <- c(traps = "dsnormal", gillnet = "normal", linefish = "logistic")
+settings <- list(CVL = 0.1, obs_model = "dm", pop_model = "gtg")
+```
+
+# From aged fish to age-length keys
+
+`alk_flicc()` turns aged fish into keys. A data frame needs `age` and `len` (one row per fish), plus the gear the
+fish came from, the year and the sampling time within the year (`timing`, as a fraction of the year). Fish grow
+during the year, so the fish are split into keys by quarter of capture, each read at the middle of its quarter.
+
+```{r keys}
+keys_by_quarter <- function(a, gear) {
+  q <- ceiling(a$month / 3)
+  lapply(split(a, q), function(z)
+    alk_flicc(z[, c("age", "len")], gears = gear, year = 2025, timing = (ceiling(z$month[1] / 3) - 0.5) / 4))
+}
+keys <- list(
+  `Hook and line (main gear)` = keys_by_quarter(ages_snapper[ages_snapper$gear == "linefish", ], "linefish"),
+  `Gillnet (dome-shaped)`     = keys_by_quarter(ages_snapper[ages_snapper$gear == "gillnet", ], "gillnet"))
+```
+
+`plot_alk()` shows the aged fish by age at capture (age plus sampling time), sized by number, with the mean length at
+age.
+
+```{r plot-keys, fig.height = 4.5}
+plot_alk(c(keys[[1]], keys[[2]]))
+```
+
+# External growth
+
+`vb_alk_flicc()` fits the von Bertalanffy curve to the age at capture by least squares. The result carries the
+parameters with standard errors and a life-history `FLPar` with the fitted growth, ready for `stocklen()`.
+
+```{r vb}
+vb_line <- vb_alk_flicc(keys[[1]], lhpar = lhpar_snapper)
+vb_gill <- vb_alk_flicc(keys[[2]], lhpar = lhpar_snapper)
+rbind(true = c(lhpar_snapper[c("linf", "k", "t0")]), `hook and line` = vb_line$par, gillnet = vb_gill$par)
+```
+
+The gillnet curve is flatter (Linf too low, k too high), because the gillnet misses the largest fish at each older
+age. An assessment with external growth fixes these values:
+
+```{r fit-external}
+fit_ext <- fiticc(lfd_snapper, stocklen(lfd_snapper, vb_gill$lhpar), sel_fun = unname(sel),
+                  catch_by_gear = catch_snapper, settings = settings)
+```
+
+# Internal growth
+
+For internal growth the keys are passed to `fiticc()` with `alk = `. Linf, k and t0 are estimated with the length
+compositions, M stays fixed (`alk_fixM = TRUE`, so M/k follows k), and two vague priors keep the optimiser away from
+implausible regions: t0 ~ N(0, 1) and Linf lognormal around the largest length observed. Start values come from the
+external fit. `alk_param = "lengths"` estimates growth as mean lengths at two reference ages and k, which converges
+more reliably than Linf, k and t0 directly.
+
+```{r fit-internal}
+lmax <- max(as.numeric(dimnames(lfd_snapper[[1]])$len)[rowSums(sapply(lfd_snapper, function(q) rowSums(q[, , drop = TRUE]))) > 0]) + 1
+s_int <- c(settings, list(alk_fixM = TRUE, alk_t0 = vb_gill$par[["t0"]], t0.prior = c(0, 1),
+                          linf.prior = c(lmax, 0.5), alk_param = "lengths"))
+fit_int <- fiticc(lfd_snapper, stocklen(lfd_snapper, vb_gill$lhpar), sel_fun = unname(sel),
+                  catch_by_gear = catch_snapper, settings = s_int, alk = keys[[2]],
+                  control = list(iter.max = 2000, eval.max = 4000))
+fit_int$growth[c("linf", "k", "t0")]
+fit_int$diagnostics$conv_tier
+```
+
+Internal growth from the gillnet key is close to the truth (Linf 71.4, k 0.212, t0 -0.1).
+
+# Comparing external and internal growth
+
+`alk_compare_flicc()` runs the three fits in one call: the given growth (here the true life history), external and
+internal growth, with the settings above. We run it for each ageing study.
+
+```{r compare}
+cmp <- lapply(keys, function(k) alk_compare_flicc(lfd_snapper, lhpar_snapper, alk = k, sel_fun = unname(sel),
+                                                  catch_by_gear = catch_snapper, settings = settings))
+cmp
+```
+
+```{r table, echo = FALSE}
+tab <- do.call(rbind, lapply(names(cmp), function(n) {
+  g <- cmp[[n]]$growth; s <- cmp[[n]]$spr; s <- s[s$year == 2025, ]
+  data.frame(`Ageing study` = n, Growth = g$fit, Linf = g$linf, k = g$k, t0 = g$t0,
+             `SPR 2025` = s$spr[match(g$fit, s$fit)], check.names = FALSE)
+}))
+tab <- tab[!(duplicated(tab$Growth) & tab$Growth == "given"), ]
+tab$`Ageing study`[tab$Growth == "given"] <- "(true growth)"
+knitr::kable(tab, digits = c(0, 0, 1, 3, 2, 2), row.names = FALSE,
+             caption = sprintf("Growth and SPR in 2025 by ageing study and growth option; true SPR in 2025 %.2f.",
+                               truth_snapper$spr[truth_snapper$year == 2025]))
+```
+
+With hook-and-line ages, external and internal growth are both close to the truth: the logistic gear samples the
+older ages fully. With gillnet ages, external growth is biased and SPR is badly overestimated (the stock looks
+lightly fished), while internal growth and SPR stay close to the truth.
+
+## Why: the sampled part of the length distribution
+
+`plot_alk_growth()` shows the reason, one panel per ageing study. The solid line is the internal growth curve with the
+distribution of length at age it implies (grey). The coloured part is the share of each distribution that the gear
+samples, according to its fitted selectivity (drawn sideways at the left). The points are the aged fish, the
+diamonds their mean length at age, and the dashed line the external fit to them.
+
+```{r growth-plot, fig.height = 8}
+plot_alk_growth(cmp)
+```
+
+The hook-and-line gear catches fish above about 50 cm fully, so from about age 6 the aged fish represent the whole
+length distribution at their age. The gillnet samples the middle of the length range: from about age 5 its fish are
+the smaller ones of their age, so their mean length falls below the growth curve, and the external curve flattens.
+
+## Stock status
+
+```{r spr-plot, fig.height = 4}
+spr <- do.call(rbind, lapply(names(cmp), function(n) data.frame(study = n, cmp[[n]]$spr)))
+spr$fit <- factor(spr$fit, c("given", "external", "internal"), c("True growth", "External", "Internal"))
+ggplot(spr, aes(year, spr, colour = fit, fill = fit)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.12, colour = NA) +
+  geom_line(linewidth = 0.8) +
+  geom_line(data = truth_snapper[truth_snapper$year >= 2020, ], aes(year, spr), inherit.aes = FALSE,
+            linetype = 2) +
+  facet_wrap(~study) + ylim(0, 1) +
+  scale_colour_manual(values = c("grey40", "#e08214", "#2166ac"), name = NULL) +
+  scale_fill_manual(values = c("grey40", "#e08214", "#2166ac"), name = NULL) +
+  labs(x = NULL, y = "SPR", subtitle = "FLicc fits (95% intervals) and true equilibrium SPR (dashed)") +
+  theme_bw() + theme(legend.position = "top")
+```
+
+# Diagnostics of the internal fit
+
+`plot_alk_fit()` compares the observed and predicted mean age at length of each key, and `plot_alk_resid()` shows
+one-step-ahead residuals of the key. They should show no trend with length.
+
+```{r diag, fig.height = 6}
+plot_alk_fit(cmp[["Gillnet (dome-shaped)"]]$fits$internal)
+plot_alk_resid(cmp[["Gillnet (dome-shaped)"]]$fits$internal)
+```
+
+# Recommendations
+
+* Age fish from the gear that samples the widest length range at each age, or from all gears. A mixed key is
+  appropriate for internal growth because selectivity cancels.
+* Fish may be selected for ageing at random or stratified by length: the key enters as age given length, so the
+  selection by length drops out of the internal fit. It does not drop out of an external fit.
+* Record the date of capture and split the key by quarter (or month), so that each key is read at its sampling time.
+* Keep M fixed (or M/k) and use the vague priors on t0 and Linf shown above; start from the external fit.
+* Compare external and internal growth with `alk_compare_flicc()` and `plot_alk_growth()`. A large difference points
+  to sampling selectivity in the aged fish.
+
+# Reproduce
+
+The R code of this guide is in `FLicc_ALK_guide.R` (same folder). The data were simulated with FLOSS
+(`inst/extdata/make_snapper.R`).
+
+```{r session, echo = FALSE}
+cat("FLicc", as.character(packageVersion("FLicc")), "\n")
+```

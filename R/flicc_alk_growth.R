@@ -362,3 +362,115 @@ plot_status <- function(fit, s = 0.7, sprref = 40, msy = TRUE, truth = NULL, ci 
                   if (ci != "none") paste0("; 95% intervals", if (ci == "lines") " dotted" else "") else "")) +
     ggplot2::theme_bw() + ggplot2::theme(legend.position = "bottom")
 }
+
+#' Plot internal against external growth on the age-length keys, with the sampled length distributions
+#'
+#' One panel per ageing study (for example per gear the fish were aged from). Each panel shows the growth that
+#' FLicc estimated internally from the key and the length compositions (solid line) with the distribution of length
+#' at age it implies (grey; normal with sd = CVL x mean length at age, as the growth-type groups of FLicc), the part
+#' of that distribution the gear samples according to its fitted selectivity (colour; the selectivity is drawn
+#' sideways at the left of the panel), the aged fish (points) and their mean length at age (diamonds, pooled over
+#' keys and drawn at the mean sampling time), and the
+#' von Bertalanffy curve fitted outside the model to the aged fish (external growth, dashed).
+#'
+#' Where the gear does not sample all lengths at an age, the aged fish are a selected part of the distribution, so
+#' their mean length at age, and an external curve fitted to it, differs from the population's growth: at young ages
+#' only the fast growers are caught, and a dome-shaped gear misses the largest old fish. The internal estimate
+#' accounts for this because the key enters FLicc as age conditional on length. The distributions drawn here leave
+#' out the removal of fast growers by fishing (Rosa Lee effect), which FLicc includes in the fit.
+#'
+#' @param x An [alk_compare_flicc()] result, or a named list of them (one panel each, named for example by gear).
+#' @param ages Ages at which to draw the distributions; default all ages from 1 to the oldest fish aged.
+#' @param year Year of the fitted selectivity; default the year of the keys.
+#' @param width Width of the distributions in years at their mode.
+#' @param sel_width Width of the sideways selectivity in years.
+#' @param colours Named colours of the panels (fish the gear samples and the aged fish); default a palette.
+#' @param points Draw the aged fish (bubbles sized by the number of fish).
+#' @return A `ggplot` object.
+#' @seealso [alk_compare_flicc()], [plot_alk()], [plot_alk_fit()]
+#' @examples
+#' \dontrun{
+#' data(snapper)
+#' cmp <- lapply(keys, function(k) alk_compare_flicc(lfd_snapper, lhpar_snapper, alk = k, sel_fun = sel,
+#'                                                   catch_by_gear = catch_snapper, settings = settings))
+#' plot_alk_growth(cmp)
+#' }
+#' @export
+plot_alk_growth <- function(x, ages = NULL, year = NULL, width = 0.9, sel_width = 2, colours = NULL,
+                            points = TRUE) {
+  if (inherits(x, "flicc_alk_cmp")) x <- list(x)
+  if (is.null(names(x))) names(x) <- vapply(x, function(z) paste(unique(alk_long_flicc(z$alk)$gears), collapse = "+"), "")
+  pal <- c("#2a5ea8", "#c4561d", "#3a8a3a", "#7b4fa0", "#a8862a")
+  if (is.null(colours)) colours <- stats::setNames(rep(pal, length.out = length(x)), names(x))
+  vbf <- function(a, g) g[["linf"]] * (1 - exp(-g[["k"]] * (a - g[["t0"]])))
+  lab_g <- function(g) sprintf("Linf %.1f, k %.3f, t0 %.2f", g[["linf"]], g[["k"]], g[["t0"]])
+  dens <- curve <- fish <- means <- selp <- labs_df <- list()
+  for (nm in names(x)) {
+    z <- x[[nm]]; fit <- z$fits$internal
+    gi <- fit$growth[c("linf", "k", "t0")]; ge <- z$vb$par[c("linf", "k", "t0")]
+    cvl <- fit$alk_cvl %||% fit$settings$CVL
+    d <- alk_long_flicc(z$alk)
+    tim <- stats::weighted.mean(d$timing, d$n)
+    gears <- unique(unlist(strsplit(unique(d$gears), "+", fixed = TRUE)))
+    yr <- if (is.null(year)) max(d$year) else year
+    s <- as.data.frame(fit$report$sel_gear)
+    s <- s[s$qname %in% gears, ]
+    if (!all(is.na(s$year)) && any(s$year == yr, na.rm = TRUE)) s <- s[s$year %in% yr, ]
+    s <- stats::aggregate(data ~ len, s, mean)
+    bw <- if (nrow(s) > 1) stats::median(diff(s$len)) else 1
+    s$L <- s$len + bw / 2; s$data <- s$data / max(s$data)
+    selL <- function(L) stats::approx(s$L, s$data, L, rule = 2)$y
+    aa <- if (is.null(ages)) seq_len(max(d$age)) else ages
+    Lg <- seq(0, gi[["linf"]] * (1 + 3.5 * cvl), length.out = 300)
+    for (a in aa) {
+      mu <- vbf(a + tim, gi); sd <- cvl * mu
+      pdf <- stats::dnorm(Lg, mu, sd); pdf <- pdf / max(pdf)
+      keep <- abs(Lg - mu) < 3 * sd
+      dens[[length(dens) + 1]] <- data.frame(panel = nm, age = a + tim, L = Lg[keep], all = width * pdf[keep],
+                                             sampled = width * pdf[keep] * selL(Lg[keep]))
+    }
+    ac <- seq(0, max(aa) + 1.5, length.out = 200)
+    curve[[nm]] <- rbind(data.frame(panel = nm, age = ac, L = vbf(ac, gi), growth = "Internal (FLicc)"),
+                         data.frame(panel = nm, age = ac, L = vbf(ac, ge), growth = "External (VB fit)"))
+    fb <- stats::aggregate(n ~ acap + len, d, sum)
+    fish[[nm]] <- data.frame(panel = nm, fb)
+    mn <- stats::aggregate(cbind(ln = len * n, n) ~ age, d, sum)       # pooled over keys, at the mean sampling time
+    means[[nm]] <- data.frame(panel = nm, acap = mn$age + tim, len = mn$ln / mn$n)
+    x0 <- -0.6
+    selp[[nm]] <- data.frame(panel = nm, x = x0 - sel_width * selL(Lg), L = Lg, x0 = x0)
+    labs_df[[nm]] <- data.frame(panel = nm, text = paste0("Internal: ", lab_g(gi), "\nExternal: ", lab_g(ge)))
+  }
+  dens <- do.call(rbind, dens); curve <- do.call(rbind, curve); fish <- do.call(rbind, fish)
+  means <- do.call(rbind, means); selp <- do.call(rbind, selp); labs_df <- do.call(rbind, labs_df)
+  for (df in c("dens", "curve", "fish", "means", "selp", "labs_df")) {
+    v <- get(df); v$panel <- factor(v$panel, names(x)); assign(df, v)
+  }
+  p <- ggplot2::ggplot() +
+    ggplot2::geom_ribbon(data = selp, ggplot2::aes(y = L, xmin = x, xmax = x0, fill = panel), alpha = 0.25,
+                         orientation = "y") +
+    ggplot2::geom_path(data = selp, ggplot2::aes(x = x, y = L, colour = panel), linewidth = 0.6) +
+    ggplot2::geom_ribbon(data = dens, ggplot2::aes(y = L, xmin = age, xmax = age + all, group = age),
+                         fill = "grey85", orientation = "y") +
+    ggplot2::geom_path(data = dens, ggplot2::aes(x = age + all, y = L, group = age), colour = "grey55",
+                       linewidth = 0.3) +
+    ggplot2::geom_ribbon(data = dens, ggplot2::aes(y = L, xmin = age, xmax = age + sampled, group = age, fill = panel),
+                         alpha = 0.55, orientation = "y")
+  if (points) p <- p + ggplot2::geom_point(data = fish, ggplot2::aes(acap, len, size = n), shape = 21, fill = NA,
+                                            colour = "grey25", alpha = 0.5, stroke = 0.3)
+  p + ggplot2::geom_line(data = curve, ggplot2::aes(age, L, linetype = growth), linewidth = 0.8) +
+    ggplot2::geom_point(data = means, ggplot2::aes(acap, len, colour = panel), shape = 18, size = 2.8) +
+    ggplot2::geom_text(data = labs_df, ggplot2::aes(label = text), x = Inf, y = -Inf, hjust = 1.02, vjust = -0.3,
+                       size = 2.8, lineheight = 0.95) +
+    ggplot2::facet_wrap(~panel, ncol = 1) +
+    ggplot2::scale_fill_manual(values = colours, guide = "none") +
+    ggplot2::scale_colour_manual(values = colours, guide = "none") +
+    ggplot2::scale_linetype_manual(values = c(`Internal (FLicc)` = "solid", `External (VB fit)` = "22"), name = NULL) +
+    ggplot2::scale_size_area(max_size = 3, guide = "none") +
+    ggplot2::labs(x = "Age at capture (years)", y = "Length (cm)",
+                  caption = paste("Grey: length at age implied by the internal growth (CVL); colour: the part the gear",
+                                  "samples (fitted selectivity, left);\npoints: aged fish; diamonds: mean length at age",
+                                  "of the aged fish (pooled over keys)")) +
+    ggplot2::theme_bw() +
+    ggplot2::theme(legend.position = "top", panel.grid.minor = ggplot2::element_blank(),
+                   plot.caption = ggplot2::element_text(hjust = 0, size = 8))
+}
