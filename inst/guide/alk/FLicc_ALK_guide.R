@@ -83,6 +83,7 @@ plot_alk_growth(cmp)
 
 ## ----spr-plot, fig.height = 4-------------------------------------------------
 spr <- do.call(rbind, lapply(names(cmp), function(n) data.frame(study = n, cmp[[n]]$spr)))
+spr$study <- factor(spr$study, names(cmp))
 spr$fit <- factor(spr$fit, c("given", "external", "internal"), c("True growth", "External", "Internal"))
 ggplot(spr, aes(year, spr, colour = fit, fill = fit)) +
   geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.12, colour = NA) +
