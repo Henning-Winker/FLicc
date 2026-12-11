@@ -97,12 +97,18 @@ alk_curve_flicc <- function(fit, amax, timing) {
   data.frame(age = a, L = pmax(L, 0), sd = cvl * pmax(L, 0))
 }
 
-# panel label of each key: year (gears), with the sampling time when several keys share year and gears
-alk_panel_flicc <- function(keys) {
-  lab <- paste0(keys$year, " (", keys$gears, ")")
-  dup <- lab %in% lab[duplicated(lab)]
-  lab[dup] <- paste0(lab[dup], ", t ", formatC(keys$timing[dup], format = "f", digits = 2))
-  lab
+# panel label of each key: year (gears); keys of the same year and gears (e.g. by quarter) share a panel
+alk_panel_flicc <- function(keys) paste0(keys$year, " (", keys$gears, ")")
+
+# mean length at age by panel, pooled over the keys of a panel (sampling times), at the mean sampling time
+alk_means_panel_flicc <- function(mn, keys) {
+  mn$panel <- keys$panel[match(mn$key, keys$key)]
+  mn$timing <- keys$timing[match(mn$key, keys$key)]
+  do.call(rbind, lapply(split(mn, list(mn$panel, mn$age), drop = TRUE), function(z) {
+    w <- z$nobs
+    data.frame(panel = z$panel[1], age = z$age[1], acap = z$age[1] + sum(w * z$timing) / sum(w), nobs = sum(w),
+               obs = sum(w * z$obs) / sum(w), exp = sum(w * z$exp) / sum(w))
+  }))
 }
 
 #' Plot the fit to the age-length keys
@@ -123,18 +129,22 @@ alk_panel_flicc <- function(keys) {
 #' @export
 plot_alk_fit <- function(fit, naive = TRUE, band = TRUE) {
   d <- alk_cells_flicc(fit)
-  mn <- alk_means_flicc(d)
   keys <- unique(d[, c("key", "gears", "year", "timing")])
   keys$panel <- alk_panel_flicc(keys)
-  d$panel <- keys$panel[match(d$key, keys$key)]; mn$panel <- keys$panel[match(mn$key, keys$key)]
+  d$panel <- keys$panel[match(d$key, keys$key)]
+  d$acap <- d$age + keys$timing[match(d$key, keys$key)]           # age at capture
+  mn <- alk_means_panel_flicc(alk_means_flicc(d), keys)
   t0 <- fit$growth[["t0"]]
-  cur <- do.call(rbind, lapply(seq_len(nrow(keys)), function(j) {
-    cc <- alk_curve_flicc(fit, max(d$age[d$obs > 0]), keys$timing[j]); cc$panel <- keys$panel[j]; cc$what <- "FLicc"
+  amax <- max(d$acap[d$obs > 0])
+  panels <- unique(keys$panel)
+  cur <- do.call(rbind, lapply(panels, function(pn) {
+    cc <- alk_curve_flicc(fit, amax, 0); cc$panel <- pn; cc$what <- "FLicc"   # x = age at capture
     if (naive) {
-      vb <- vb_naive_flicc(d[d$key == keys$key[j], ], t0, keys$timing[j])
+      z <- d[d$panel == pn, ]; z$age <- z$acap
+      vb <- vb_naive_flicc(z, t0, 0)
       if (all(is.finite(vb))) {
-        nv <- cc; nv$L <- vb[["linf"]] * (1 - exp(-vb[["k"]] * (nv$age + keys$timing[j] - t0)))
-        nv$sd <- NA; nv$what <- "naive VB (fitted to each key)"
+        nv <- cc; nv$L <- vb[["linf"]] * (1 - exp(-vb[["k"]] * (nv$age - t0)))
+        nv$sd <- NA; nv$what <- "naive VB (fitted to the aged fish)"
         cc <- rbind(cc, nv)
       }
     }
@@ -147,24 +157,25 @@ plot_alk_fit <- function(fit, naive = TRUE, band = TRUE) {
   cur$what[cur$what == "FLicc"] <- flab
   cols <- stats::setNames(c("#08519c", rep("#D6604D", length(unique(cur$what)) - 1)), c(flab, setdiff(unique(cur$what), flab)))
   lts <- stats::setNames(c(1, rep(2, length(cols) - 1)), names(cols))
-  p <- ggplot2::ggplot(d[d$obs > 0, ], ggplot2::aes(age, lmid))
+  pts <- stats::aggregate(obs ~ panel + acap + lmid, d[d$obs > 0, ], sum)
+  p <- ggplot2::ggplot(pts, ggplot2::aes(acap, lmid))
   if (band) p <- p + ggplot2::geom_ribbon(data = cur[cur$what == flab, ],
                                           ggplot2::aes(age, ymin = pmax(L - 2 * sd, 0), ymax = L + 2 * sd),
                                           inherit.aes = FALSE, fill = "#08519c", alpha = 0.1)
   p + ggplot2::geom_point(ggplot2::aes(size = obs), shape = 21, fill = "grey70", colour = "grey35", alpha = 0.7) +
     ggplot2::geom_line(data = cur, ggplot2::aes(age, L, colour = what, linetype = what), inherit.aes = FALSE,
                        linewidth = 0.8) +
-    ggplot2::geom_segment(data = mn, ggplot2::aes(x = age - 0.2, xend = age + 0.2, y = exp, yend = exp),
+    ggplot2::geom_segment(data = mn, ggplot2::aes(x = acap - 0.2, xend = acap + 0.2, y = exp, yend = exp),
                           inherit.aes = FALSE, linewidth = 0.7) +
-    ggplot2::geom_point(data = mn, ggplot2::aes(age, obs), inherit.aes = FALSE, shape = 23, fill = "gold",
+    ggplot2::geom_point(data = mn, ggplot2::aes(acap, obs), inherit.aes = FALSE, shape = 23, fill = "gold",
                         size = 2, stroke = 0.4) +
     ggplot2::scale_colour_manual(values = cols, name = NULL) +
     ggplot2::scale_linetype_manual(values = lts, name = NULL) +
     ggplot2::scale_size_area(max_size = 5, name = "Fish aged") +
     ggplot2::facet_wrap(~panel) +
-    ggplot2::labs(x = "Age (years)", y = "Length (cm)", title = "Fit to the age-length keys",
-                  caption = paste("diamonds: observed, bars: expected mean length at age of the aged fish;",
-                                  "band: +/- 2 SD of length at age")) +
+    ggplot2::labs(x = "Age at capture (years)", y = "Length (cm)", title = "Fit to the age-length keys",
+                  caption = paste("diamonds: observed, bars: expected mean length at age of the aged fish",
+                                  "(pooled over keys);", "band: +/- 2 SD of length at age")) +
     ggplot2::theme_bw() + ggplot2::theme(legend.position = "bottom", legend.box = "vertical")
 }
 
@@ -191,6 +202,7 @@ plot_alk_resid <- function(x, type = c("osa", "pearson"), fit = NULL, means = TR
   keys <- unique(x[, c("key", "gears", "year", "timing")])
   keys$panel <- alk_panel_flicc(keys)
   x$panel <- keys$panel[match(x$key, keys$key)]
+  x$acap <- x$age + keys$timing[match(x$key, keys$key)]           # age at capture
   d <- x[is.finite(x$resid), ]
   if (qq) return(ggplot2::ggplot(d, ggplot2::aes(sample = resid)) +
                    ggplot2::stat_qq(size = 0.8, alpha = 0.6) + ggplot2::stat_qq_line(colour = "#D6604D") +
@@ -200,10 +212,10 @@ plot_alk_resid <- function(x, type = c("osa", "pearson"), fit = NULL, means = TR
                    ggplot2::theme_bw())
   d$r <- pmin(abs(d$resid), cap)
   d$sign <- ifelse(d$resid > 0, "obs > exp", "obs < exp")
-  p <- ggplot2::ggplot(d, ggplot2::aes(age, lmid))
+  p <- ggplot2::ggplot(d, ggplot2::aes(acap, lmid))
   if (!is.null(fit)) {
-    cur <- do.call(rbind, lapply(seq_len(nrow(keys)), function(j) {
-      cc <- alk_curve_flicc(fit, max(x$age[x$obs > 0]), keys$timing[j]); cc$panel <- keys$panel[j]; cc }))
+    cur <- do.call(rbind, lapply(unique(keys$panel), function(pn) {
+      cc <- alk_curve_flicc(fit, max(x$acap[x$obs > 0]), 0); cc$panel <- pn; cc }))
     cur <- cur[cur$L <= max(x$lmid) * 1.1, ]
     p <- p + ggplot2::geom_ribbon(data = cur, ggplot2::aes(age, ymin = pmax(L - 2 * sd, 0), ymax = L + 2 * sd),
                                   inherit.aes = FALSE, fill = "grey50", alpha = 0.12) +
@@ -214,14 +226,14 @@ plot_alk_resid <- function(x, type = c("osa", "pearson"), fit = NULL, means = TR
     ggplot2::scale_fill_manual(values = c(`obs > exp` = "#3C78B4", `obs < exp` = "#D2604B"), name = NULL) +
     ggplot2::scale_size_area(max_size = 4, limits = c(0, cap), name = "|residual|")
   if (means) {
-    mn <- alk_means_flicc(x); mn$panel <- keys$panel[match(mn$key, keys$key)]
-    p <- p + ggplot2::geom_segment(data = mn, ggplot2::aes(x = age - 0.18, xend = age + 0.18, y = exp, yend = exp),
+    mn <- alk_means_panel_flicc(alk_means_flicc(x), keys)
+    p <- p + ggplot2::geom_segment(data = mn, ggplot2::aes(x = acap - 0.18, xend = acap + 0.18, y = exp, yend = exp),
                                    inherit.aes = FALSE, linewidth = 0.6) +
-      ggplot2::geom_point(data = mn, ggplot2::aes(age, obs), inherit.aes = FALSE, shape = 23, fill = "gold",
+      ggplot2::geom_point(data = mn, ggplot2::aes(acap, obs), inherit.aes = FALSE, shape = 23, fill = "gold",
                           size = 1.6, stroke = 0.4)
   }
   p + ggplot2::facet_wrap(~panel) +
-    ggplot2::labs(x = "Age (years)", y = "Length (cm)", title = "Residuals of the age-length keys",
+    ggplot2::labs(x = "Age at capture (years)", y = "Length (cm)", title = "Residuals of the age-length keys",
                   subtitle = paste(type, "residuals, conditional age at length"),
                   caption = paste(c(if (!is.null(fit)) "band: +/- 2 SD of length at age",
                                     if (means) "diamonds: observed, bars: expected mean length at age of the aged fish"),
