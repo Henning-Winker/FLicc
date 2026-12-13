@@ -28,7 +28,11 @@
 #' @param iter iteration of an `FLPar`/`FLPars` with several iterations (simulations); default 1.
 #' @param species species to keep when the table holds several (column `species`).
 #' @param sex sexes to use (any of "F", "M", "U"); default all. A one-sex fit pools the selected sexes (common
-#'   growth); growth by sex is not yet available.
+#'   growth). A two-sex fit ([stocklen_sex()]) estimates growth by sex: each key is split into its female and male
+#'   fish (unsexed fish are left out), and each part is predicted from the growth and survival of its sex, so male
+#'   Linf, k and t0 are estimated from the male fish (start values from the male life history, `settings$alk_t0_m`;
+#'   priors `t0.prior` and `linf_m.prior`, default `linf.prior`). Keys by sex can also be an FLPar with a unit
+#'   dimension F/M.
 #' @return an object of class `flicc_alk`, or a list of them (one per year) for an `FLPars`.
 #' @examples
 #' \dontrun{
@@ -158,14 +162,37 @@ alk_list_flicc <- function(alk) {
   alk
 }
 
+# keys split by sex (two-sex fits): one key per sex F and M, unsexed fish left out
+alk_by_sex_flicc <- function(alk) {
+  unlist(lapply(alk_list_flicc(alk), function(k) {
+    sx <- as.character(k$data$sex %||% rep("U", nrow(k$data)))
+    lapply(intersect(c("F", "M"), unique(sx)), function(s) { k$data <- k$data[sx == s, , drop = FALSE]; k })
+  }), recursive = FALSE)
+}
+
 # TMB data of the ALK block (defaults when there is no ALK)
-alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
+alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings, nsex = 1L, lhpar_m = NULL) {
   none <- list(alk_on = 0L, alk_mkk = 0L, alk_logM = 0, alk_t0 = 0, alk_maxsd = 3,
                alk_gl_x = 0, alk_gl_w = 2, alk_age = 0, alk_year = 0L, alk_tau = 0.5,
-               alk_obs = array(0, c(1, 1, 1)), alk_param = 0L, alk_aref = c(0, 1), alk_spread = 0L, alk_robust = 0)
+               alk_obs = array(0, c(1, 1, 1)), alk_param = 0L, alk_aref = c(0, 1), alk_spread = 0L, alk_robust = 0,
+               alk_sex = 0L, alk_two = 0L, alk_logM_m = 0, alk_t0_m = 0)
   if (is.null(alk)) return(none)
   alk <- alk_list_flicc(alk)
-  # one-sex ALK block: sexes are pooled (common growth); growth by sex is not yet available
+  # sex of each key: one-sex fits pool the sexes (common growth). Two-sex fits predict each key from the growth and
+  # survival of its sex (male Linf, k and t0 estimated from the male keys); a key holding both sexes (a data frame
+  # with a sex column, or an FLPar with a unit dimension F/M) is split into its female and male parts, and unsexed
+  # fish (U) are left out
+  two <- nsex == 2L
+  if (two) {
+    alk <- alk_by_sex_flicc(alk)
+    if (!length(alk)) stop("two-sex fit with an ALK: the keys hold no sexed fish (sex F or M).", call. = FALSE)
+    ksex <- vapply(alk, function(k) as.character(k$data$sex[1]), "")
+    if (!all(c("F", "M") %in% ksex))
+      stop("two-sex fit with an ALK: give aged fish of both sexes (growth of each sex is estimated from its keys).",
+           call. = FALSE)
+    if (!is.null(settings$alk_spread) && settings$alk_spread != "none")
+      stop("alk_spread is not available for two-sex ALKs.", call. = FALSE)
+  } else ksex <- rep("U", length(alk))
   nlen <- length(LLB)
   bw <- if (nlen > 1) LLB[nlen] - LLB[nlen - 1] else 1
   ub <- c(LLB[-1], LLB[nlen] + bw)
@@ -206,7 +233,11 @@ alk_tmb_data_flicc <- function(alk, LLB, years, lhpar, settings) {
     if (!all(c("linf", "k", "t0") %in% ag)) stop("alk_param = \"lengths\" estimates all three growth parameters ",
                                                   "(alk_growth = c(\"linf\", \"k\", \"t0\")).")
   }
+  t0m <- if (!is.null(settings$alk_t0_m)) settings$alk_t0_m else if (two && !is.null(lhpar_m) && "t0" %in% dimnames(lhpar_m)$params &&
+              is.finite(as.numeric(lhpar_m["t0"]))) as.numeric(lhpar_m["t0"]) else t0
   list(alk_on = 1L, alk_mkk = as.integer(fixM), alk_logM = log(as.numeric(lhpar["M"])),
+       alk_sex = as.integer(two & ksex == "M"), alk_two = as.integer(two),
+       alk_logM_m = if (two) log(as.numeric(lhpar_m["M"])) else 0, alk_t0_m = as.numeric(t0m),
        # Linf range of the ALK integral: wider than the GTG range (maxsd), so that every aged fish stays possible
        # under the normal tails; with the GTG range a fish just outside it for all ages gets P = 0 for every age
        # and the likelihood jumps (a cliff the optimizer cannot cross)

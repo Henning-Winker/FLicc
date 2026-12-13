@@ -336,6 +336,18 @@ data_tmb_flicc <- function(lfd, stklen, sel_fun, catch_by_gear,
     prior_mu   <- c(prior_mu, as.numeric(settings$t0.prior[1]))
     prior_sd   <- c(prior_sd, as.numeric(settings$t0.prior[2]))
     prior_code <- c(prior_code, 9L)
+    if (nsex == 2L && !is.null(alk)) {               # male t0 of a two-sex ALK: the same prior
+      prior_mu   <- c(prior_mu, as.numeric(settings$t0.prior[1]))
+      prior_sd   <- c(prior_sd, as.numeric(settings$t0.prior[2]))
+      prior_code <- c(prior_code, 10L)
+    }
+  }
+  # male Linf of a two-sex ALK: settings$linf_m.prior = c(median, log sd), default linf.prior
+  lmp <- if (!is.null(settings$linf_m.prior)) settings$linf_m.prior else settings$linf.prior
+  if (nsex == 2L && !is.null(alk) && !is.null(lmp)) {
+    prior_mu   <- c(prior_mu, log(as.numeric(lmp[1])))
+    prior_sd   <- c(prior_sd, as.numeric(lmp[2]))
+    prior_code <- c(prior_code, 5L)
   }
 
   if (!is.null(settings$CVL.sd)) {
@@ -428,7 +440,8 @@ data_tmb_flicc <- function(lfd, stklen, sel_fun, catch_by_gear,
     k_init      = as.numeric(lhpar["k"]),
     gear_names  = gear_names,
     year_names  = years
-  ), alk_tmb_data_flicc(alk, as.numeric(LLB), years, lhpar, settings)) -> td
+  ), alk_tmb_data_flicc(alk, as.numeric(LLB), years, lhpar, settings, nsex = nsex,
+                        lhpar_m = if (nsex == 2L) stklen_m@lhpar else NULL)) -> td
   spm_defaults_tmb_flicc(td)          # FLicc-SPM off (spm_use = 0); see spm_setup_flicc()
 }
 
@@ -595,6 +608,9 @@ init_tmb_flicc <- function(tmb_data) {
     log_Galpha_m = -2 * log(if (!is.null(tmb_data$CVL_m_init)) tmb_data$CVL_m_init else tmb_data$CVL_init),
     log_k      = log(if (!is.null(tmb_data$k_init)) tmb_data$k_init else tmb_data$brp_k),
     t0g        = if (!is.null(tmb_data$alk_t0)) tmb_data$alk_t0 else 0,
+    log_k_m    = log((if (!is.null(tmb_data$k_init)) tmb_data$k_init else tmb_data$brp_k) /
+                     (if (!is.null(tmb_data$k_ratio)) tmb_data$k_ratio else 1)),
+    t0g_m      = if (!is.null(tmb_data$alk_t0_m)) tmb_data$alk_t0_m else 0,
     log_L1     = 0,
     log_dL     = 0,
     log_alk_s  = 0
@@ -727,6 +743,8 @@ fiticc_core <- function(lfd, stklen,
     Mk.sd = NULL,
     CVL.sd = NULL,
     alk_t0 = NULL,
+    alk_t0_m = NULL,
+    linf_m.prior = NULL,
     alk_fixM = NULL,
     alk_growth = NULL,
     alk_nq = NULL,
@@ -901,8 +919,6 @@ fiticc_core <- function(lfd, stklen,
   # growth from age-length keys: Linf, k and t0 estimated (settings$alk_growth); M fixed and M/k = M / k (default) or,
   # with alk_fixM = FALSE, M/k fixed
   if (isTRUE(tmb_data$alk_on == 1L)) {
-    if (tmb_data$nsex == 2L) stop("The ALK option is not yet available with sex structure (growth by sex): ",
-                                  "fit one sex, with the ALK of the selected sexes pooled (alk_flicc(sex = )).")
     ag <- if (!is.null(settings$alk_growth)) settings$alk_growth else c("linf", "k", "t0")
     if ("linf" %in% ag) map$log_Linf <- NULL
     if (!"k" %in% ag) map$log_k <- factor(NA)
@@ -922,8 +938,10 @@ fiticc_core <- function(lfd, stklen,
   }
   # male life history: fixed at the input values unless a penalty (prior SD)
   # is given, independently of the female parameters
-  if (tmb_data$nsex == 1L || is.null(settings$linf_m.sd)) map$log_Linf_m <- factor(NA)
-  if (tmb_data$nsex == 1L || is.null(settings$Mk_m.sd))   map$log_Mk_m <- factor(NA)
+  alk2 <- isTRUE(tmb_data$alk_two == 1L)        # two-sex ALK: male Linf, k and t0 estimated; male M/k follows k
+  if (!alk2 && (tmb_data$nsex == 1L || is.null(settings$linf_m.sd))) map$log_Linf_m <- factor(NA)
+  if (tmb_data$nsex == 1L || is.null(settings$Mk_m.sd) || (alk2 && isTRUE(tmb_data$alk_mkk == 1L))) map$log_Mk_m <- factor(NA)
+  if (!alk2) { map$log_k_m <- factor(NA); map$t0g_m <- factor(NA) }
   if (tmb_data$nsex == 1L || is.null(settings$CVL_m.sd))  map$log_Galpha_m <- factor(NA)
   if (any(tmb_data$gear_type == 1L)) {           # surveys: no F to estimate
     mf <- matrix(seq_along(parameters$log_Fk), nrow(parameters$log_Fk))
@@ -1204,7 +1222,18 @@ fiticc_core <- function(lfd, stklen,
     if (isTRUE(tmb_data$alk_param == 1L))
       fit$growth <- c(fit$growth, L1 = as.numeric(report$L1v), L2 = as.numeric(report$L2v),
                       A1 = tmb_data$alk_aref[1], A2 = tmb_data$alk_aref[2])
-    fit$alk <- alk_list_flicc(alk)                         # the keys, for the ALK diagnostics
+    fit$alk <- if (isTRUE(tmb_data$alk_two == 1L)) alk_by_sex_flicc(alk) else alk_list_flicc(alk)   # keys, for the diagnostics
+    if (isTRUE(tmb_data$alk_two == 1L)) {             # male growth of a two-sex ALK
+      lm_e <- exp(pl$log_Linf_m); km_e <- exp(pl$log_k_m); t0m_e <- pl$t0g_m
+      mkm_e <- if (tmb_data$alk_mkk == 1L) exp(tmb_data$alk_logM_m) / km_e else exp(pl$log_Mk_m)
+      fit$growth_m <- c(linf = lm_e, k = km_e, t0 = t0m_e, Mk = mkm_e, M = mkm_e * km_e)
+      if (!is.null(fit$stklen_m)) {
+        lhm <- fit$stklen_m@lhpar
+        lhm["linf"] <- lm_e; lhm["k"] <- km_e; lhm["Mk"] <- mkm_e; lhm["M"] <- mkm_e * km_e
+        if ("t0" %in% dimnames(lhm)$params) lhm["t0"] <- t0m_e
+        attr(fit$stklen_m, "lhpar") <- lhm
+      }
+    }
     fit$alk_pexp <- report$alk_pexp                        # expected age proportions by length bin and key
     fit$alk_cvl <- as.numeric(report$CVL)[1]
     lh <- fit$stklen@lhpar

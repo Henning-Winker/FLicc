@@ -465,6 +465,9 @@ Type objective_function<Type>::operator() ()
                              // (Schnute 1981; SS3 L_Amin, L_Amax) and k: log L1, log (L2 - L1), log k
   DATA_VECTOR(alk_aref);     // reference ages A1 < A2 (alk_param = 1; A1 also anchors CV1 for alk_spread = 2)
   DATA_SCALAR(alk_robust);   // robust mixture per aged fish: P = (1 - e) P_model + e / n_age (0: off)
+  DATA_IVECTOR(alk_sex);     // sex of each key in a two-sex fit: 0 female, 1 male (one-sex fits: all 0)
+  DATA_INTEGER(alk_two);     // 1: two-sex ALK (male Linf, k and t0 estimated from the male keys; k_ratio estimated)
+  DATA_SCALAR(alk_logM_m);   // log M of males (alk_two = 1 and alk_mkk = 1: M/k of males follows the male k)
   DATA_INTEGER(alk_spread);  // extra spread of length at age in the ALK only: 0 none; 1 additive SD (cm);
                              // 2 SS3-type CV, linear in mean length from CV1 at L(A1) to CVL at Linf;
                              // 3 constant total SD = CVL x Linf at every age (no parameter)
@@ -496,6 +499,8 @@ Type objective_function<Type>::operator() ()
   PARAMETER(log_L1);       // alk_param = 1: log mean length at A1
   PARAMETER(log_dL);       // alk_param = 1: log (L2 - L1), L2 the mean length at A2
   PARAMETER(log_alk_s);    // alk_spread 1: log SD (cm); 2: log CV1
+  PARAMETER(log_k_m);      // male von Bertalanffy k (alk_two = 1; otherwise fixed and not used)
+  PARAMETER(t0g_m);        // male von Bertalanffy t0 (alk_two = 1; enters the male keys only)
 
   Type nll = 0.0;
   // likelihood components (reported; they sum to nll with the remaining penalties)
@@ -543,7 +548,10 @@ Type objective_function<Type>::operator() ()
   // growth-group grid. Male parameters are separate from the female ones, so
   // either sex can be fixed while the other is estimated.
   Type Linf_m = exp(log_Linf_m);
-  Type Mk_m   = exp(log_Mk_m);
+  // two-sex ALK: male k estimated, so k_f / k_m follows both estimates; otherwise the input ratio
+  Type kgr_m  = exp(log_k_m);
+  Type k_ratio_v = (alk_two == 1) ? Type(exp(log_k - log_k_m)) : Type(k_ratio);
+  Type Mk_m   = (alk_two == 1 && alk_mkk == 1) ? Type(exp(alk_logM_m - log_k_m)) : Type(exp(log_Mk_m));
   Type CVL_m  = Type(1) / sqrt(exp(log_Galpha_m));
   vector<Type> gtgLinfs_m(ngtg);
   matrix<Type> MKMat_m(nlen + 1, ngtg);
@@ -633,6 +641,8 @@ Type objective_function<Type>::operator() ()
 
   matrix<Type> ZK_y(nlen, nyear);              // Z/K at length by year (for the ALK)
   ZK_y.setZero();
+  matrix<Type> ZK_y_m(nlen, nyear);            // male Z/K at length by year, male time units (two-sex ALK)
+  ZK_y_m.setZero();
   sel_joint.setZero();
   epr_y.setZero();
   Fk_l.setZero();
@@ -721,9 +731,10 @@ Type objective_function<Type>::operator() ()
         matrix<Type> ZKLm(nlen + 1, ngtg);
         for(int g = 0; g < ngtg; g++) {
           for(int l = 0; l < nlen; l++)
-            ZKLm(l, g) = MKMat_m(l, g) * Mscaler_m(l, y) + (Z(l) - M(l)) * k_ratio;
-          ZKLm(nlen, g) = MKMat_m(nlen, g) * Mscaler_m(nlen - 1, y) + (Z(nlen - 1) - M(nlen - 1)) * k_ratio;
+            ZKLm(l, g) = MKMat_m(l, g) * Mscaler_m(l, y) + (Z(l) - M(l)) * k_ratio_v;
+          ZKLm(nlen, g) = MKMat_m(nlen, g) * Mscaler_m(nlen - 1, y) + (Z(nlen - 1) - M(nlen - 1)) * k_ratio_v;
         }
+        for(int l = 0; l < nlen; l++) ZK_y_m(l, y) = ZKLm(l, 0);
         vector<Type> Nm = pop_len_gtg(LLB, gtgLinfs_m, ZKLm, recP);
         vector<Type> Nmobs = Nm;
         if (pile < Type(1)) {
@@ -735,7 +746,7 @@ Type objective_function<Type>::operator() ()
           // numbers in real time, relative to the female time scale (x k_f / k_m),
           // and recruitment split by sex
           NobsF(l) = sex_ratio * Nobs(l);
-          NobsM(l) = (Type(1) - sex_ratio) * k_ratio * Nmobs(l);
+          NobsM(l) = (Type(1) - sex_ratio) * k_ratio_v * Nmobs(l);
         }
       }
 
@@ -857,8 +868,8 @@ Type objective_function<Type>::operator() ()
       for(int l = 0; l < nlen; l++) {
         if(nsex == 2) {
           // both sexes per total recruit, on the female time scale
-          epr0 += (sex_ratio * N0(l) * wt(l,y) + (Type(1) - sex_ratio) * k_ratio * N0_m(l) * wt_m(l,y)) * sel_joint(l,y);
-          eprf += (sex_ratio * N(l)  * wt(l,y) + (Type(1) - sex_ratio) * k_ratio * N_y_m(l,y) * wt_m(l,y)) * sel_joint(l,y);
+          epr0 += (sex_ratio * N0(l) * wt(l,y) + (Type(1) - sex_ratio) * k_ratio_v * N0_m(l) * wt_m(l,y)) * sel_joint(l,y);
+          eprf += (sex_ratio * N(l)  * wt(l,y) + (Type(1) - sex_ratio) * k_ratio_v * N_y_m(l,y) * wt_m(l,y)) * sel_joint(l,y);
         } else {
           epr0 += N0(l) * wt(l,y) * sel_joint(l,y);
           eprf += N(l)  * wt(l,y) * sel_joint(l,y);
@@ -1110,7 +1121,7 @@ Type objective_function<Type>::operator() ()
     for(int l = 0; l < nlen; l++) {
       sA(l) = sA(l) / (samax + Type(1e-30));
       MA(l) = Mk * kspm * Ms(l);                    // annual M at length, female
-      MA_m(l) = Mk_m * (kspm / k_ratio) * Ms_m(l);  // male
+      MA_m(l) = Mk_m * (kspm / k_ratio_v) * Ms_m(l);  // male
     }
     Type male_w = (nsex == 2) ? Type(Type(1) - sex_ratio) : Type(0);
     Type Mref = Mk * kspm;                          // annual M at Linf: scale of the F grid
@@ -1130,11 +1141,11 @@ Type objective_function<Type>::operator() ()
       matrix<Type> ZK(nlen + 1, ngtg);
       for(int l = 0; l < nlen; l++) Zl(l) = MA_m(l) + x * sA(l);
       for(int g = 0; g < ngtg; g++) {
-        for(int l = 0; l < nlen; l++) ZK(l, g) = MKMat_m(l, g) * Ms_m(l) + x * sA(l) * k_ratio / kspm;
-        ZK(nlen, g) = MKMat_m(nlen, g) * Ms_m(nlen - 1) + x * sA(nlen - 1) * k_ratio / kspm;
+        for(int l = 0; l < nlen; l++) ZK(l, g) = MKMat_m(l, g) * Ms_m(l) + x * sA(l) * k_ratio_v / kspm;
+        ZK(nlen, g) = MKMat_m(nlen, g) * Ms_m(nlen - 1) + x * sA(nlen - 1) * k_ratio_v / kspm;
       }
       vector<Type> NI = pop_len_gtg(LLB, gtgLinfs_m, ZK, recP);
-      return vector<Type>(NI * k_ratio);
+      return vector<Type>(NI * k_ratio_v);
     };
     vector<Type> Zl0(nlen);
     vector<Type> NI00 = popF(Type(0), Zl0);
@@ -1447,11 +1458,11 @@ Type objective_function<Type>::operator() ()
     for(int l = 0; l < nlen; l++) {
       if(smax > Type(0)) sA(l) = sA(l) / smax;
       MA(l) = Mk * brp_k * Ms(l);
-      MA_m(l) = Mk_m * (brp_k / k_ratio) * Ms_m(l);   // male annual M
+      MA_m(l) = Mk_m * (brp_k / k_ratio_v) * Ms_m(l);   // male annual M
     }
 
     // male numbers-at-length per recruit (nsex = 2), on the female time scale
-    // (x k_ratio); same fishing at length as females
+    // (x k_ratio_v); same fishing at length as females
     auto popNm = [&](Type x, vector<Type>& Fl, vector<Type>& Zl) {
       for(int l = 0; l < nlen; l++) {
         Fl(l) = (brp_FMscale == 1) ? x * MA(l) * sA(l) : x * sA(l);
@@ -1459,11 +1470,11 @@ Type objective_function<Type>::operator() ()
       }
       matrix<Type> ZK(nlen + 1, ngtg);
       for(int g = 0; g < ngtg; g++) {
-        for(int l = 0; l < nlen; l++) ZK(l, g) = MKMat_m(l, g) * Ms_m(l) + Fl(l) * k_ratio / brp_k;
-        ZK(nlen, g) = MKMat_m(nlen, g) * Ms_m(nlen - 1) + Fl(nlen - 1) * k_ratio / brp_k;
+        for(int l = 0; l < nlen; l++) ZK(l, g) = MKMat_m(l, g) * Ms_m(l) + Fl(l) * k_ratio_v / brp_k;
+        ZK(nlen, g) = MKMat_m(nlen, g) * Ms_m(nlen - 1) + Fl(nlen - 1) * k_ratio_v / brp_k;
       }
       vector<Type> NI = pop_len_gtg(LLB, gtgLinfs_m, ZK, recP);
-      return vector<Type>(NI * k_ratio);
+      return vector<Type>(NI * k_ratio_v);
     };
     // per total recruit: females sex_ratio, males 1 - sex_ratio (nsex = 1: sex_ratio = 1)
     Type male_w = (nsex == 2) ? Type(Type(1) - sex_ratio) : Type(0);
@@ -1644,17 +1655,25 @@ Type objective_function<Type>::operator() ()
     Type Llo = Linf * (Type(1) - alk_maxsd * CVL);
     Llo = CppAD::CondExpGt(Llo, Type(0.05) * Linf, Llo, Type(0.05) * Linf);   // positive for large CVL x maxsd
     Type Lhi = Linf * (Type(1) + alk_maxsd * CVL);
+    // males (two-sex ALK): own Linf, CVL, k, t0, M/K and Z/K (male time units)
+    Type sdL_m = CVL_m * Linf_m;
+    Type Llo_m = Linf_m * (Type(1) - alk_maxsd * CVL_m);
+    Llo_m = CppAD::CondExpGt(Llo_m, Type(0.05) * Linf_m, Llo_m, Type(0.05) * Linf_m);
+    Type Lhi_m = Linf_m * (Type(1) + alk_maxsd * CVL_m);
     // joint density of age a and length class l from the growth groups (Linf integral with survival), on the log
     // scale. alk_maxsd > 0: Linf range truncated at +- alk_maxsd SD (a density can become exactly 0); alk_maxsd <= 0:
     // untruncated normal on Linf, so every length class keeps a positive density for every age and P(age | length)
     // stays continuous (log-sum-exp normalisation)
     auto lCal = [&](int a, int l, int kk, int y) -> Type {
-      Type ga = Type(1) - exp(-kgr * (alk_age(a) + alk_tau(kk) - t0v));
+      bool male = (alk_two == 1 && alk_sex(kk) == 1);
+      Type kx = male ? kgr_m : kgr, t0x = male ? t0g_m : t0v, Lx = male ? Linf_m : Linf, sdx = male ? sdL_m : sdL;
+      Type ga = Type(1) - exp(-kx * (alk_age(a) + alk_tau(kk) - t0x));
       ga = CppAD::CondExpGt(ga, Type(1e-4), ga, Type(1e-4));
       Type lo = LB(l) / ga, hi = LB(l + 1) / ga;
       if(alk_maxsd > Type(0)) {
-        lo = CppAD::CondExpGt(lo, Llo, lo, Llo);
-        hi = CppAD::CondExpLt(hi, Lhi, hi, Lhi);
+        Type llo = male ? Llo_m : Llo, lhi = male ? Lhi_m : Lhi;
+        lo = CppAD::CondExpGt(lo, llo, lo, llo);
+        hi = CppAD::CondExpLt(hi, lhi, hi, lhi);
       }
       Type w = hi - lo;
       w = CppAD::CondExpGt(w, Type(1e-12), w, Type(1e-12));
@@ -1662,10 +1681,17 @@ Type objective_function<Type>::operator() ()
       for(int q = 0; q < nq; q++) {
         Type Li = lo + w * (alk_gl_x(q) + Type(1)) / Type(2);
         Type L  = Li * ga;
-        Type ls = MKMat(0, 0) * Mscaler(0, y) * log((Li - LB(0)) / Li);
-        for(int i = 0; i < l; i++) ls += ZK_y(i, y) * log((Li - LB(i + 1)) / (Li - LB(i)));
-        ls += ZK_y(l, y) * log((Li - L) / (Li - LB(l)));
-        tq(q) = log(alk_gl_w(q)) + dnorm(Li, Linf, sdL, true) + ls;
+        Type ls;
+        if(male) {
+          ls = MKMat_m(0, 0) * Mscaler_m(0, y) * log((Li - LB(0)) / Li);
+          for(int i = 0; i < l; i++) ls += ZK_y_m(i, y) * log((Li - LB(i + 1)) / (Li - LB(i)));
+          ls += ZK_y_m(l, y) * log((Li - L) / (Li - LB(l)));
+        } else {
+          ls = MKMat(0, 0) * Mscaler(0, y) * log((Li - LB(0)) / Li);
+          for(int i = 0; i < l; i++) ls += ZK_y(i, y) * log((Li - LB(i + 1)) / (Li - LB(i)));
+          ls += ZK_y(l, y) * log((Li - L) / (Li - LB(l)));
+        }
+        tq(q) = log(alk_gl_w(q)) + dnorm(Li, Lx, sdx, true) + ls;
       }
       Type m = tq(0);
       for(int q = 1; q < nq; q++) m = CppAD::CondExpGt(tq(q), m, tq(q), m);
@@ -1749,6 +1775,9 @@ Type objective_function<Type>::operator() ()
   REPORT(kgr);
   REPORT(t0g);
   REPORT(t0v);
+  REPORT(kgr_m);
+  REPORT(t0g_m);
+  REPORT(k_ratio_v);
   REPORT(L1v);
   REPORT(L2v);
 
@@ -1774,6 +1803,8 @@ Type objective_function<Type>::operator() ()
       x = log_Galpha_m;
     } else if(code == 9) {
       x = t0v;                                    // von Bertalanffy t0 (ALK growth): normal prior on the natural scale
+    } else if(code == 10) {
+      x = t0g_m;                                  // male t0 (two-sex ALK)
     } else if(code >= 100 && code < 200) {
       int g = code - 100;
       x = log_Fk(0, g);

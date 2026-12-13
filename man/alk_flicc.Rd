@@ -40,7 +40,11 @@ when selectivity is length-based).}
 \item{iter}{iteration of an \code{FLPar}/\code{FLPars} with several iterations (simulations); default 1.}
 
 \item{sex}{sexes to use (any of "F", "M", "U"); default all. A one-sex fit pools the selected sexes (common
-growth); growth by sex is not yet available.}
+growth). A two-sex fit (\code{\link[=stocklen_sex]{stocklen_sex()}}) estimates growth by sex: each key is split into its female and male
+fish (unsexed fish are left out), and each part is predicted from the growth and survival of its sex, so male
+Linf, k and t0 are estimated from the male fish (start values from the male life history, \code{settings$alk_t0_m};
+priors \code{t0.prior} and \code{linf_m.prior}, default \code{linf.prior}). Keys by sex can also be an FLPar with a unit
+dimension F/M.}
 
 \item{species}{species to keep when the table holds several (column \code{species}).}
 }
